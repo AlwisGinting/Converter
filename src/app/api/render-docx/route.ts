@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildExamDocx } from "@/lib/docx-builder";
+import { buildExamPdf } from "@/lib/pdf-builder";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
 import type {
@@ -13,6 +14,7 @@ import type {
   PreviewMultipleChoiceQuestion,
   PreviewParsedExam,
   QuestionImageCrop,
+  StorageDestination,
 } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -31,6 +33,9 @@ interface RenderRequest {
     googleDocs: boolean;
     pdf: boolean;
   };
+  saveToGoogleDrive?: boolean;
+  downloadDirect?: boolean;
+  storageDestination?: StorageDestination;
   title?: string;
   sourceFilename?: string;
 }
@@ -55,7 +60,15 @@ export async function POST(request: Request): Promise<Response> {
       { status: 400 },
     );
   }
-  if (!value.outputFormats.docx && !value.outputFormats.googleDocs && !value.outputFormats.pdf) {
+  const saveToGoogleDrive =
+    value.saveToGoogleDrive ?? value.storageDestination !== "direct";
+  const downloadDirect =
+    value.downloadDirect ?? value.storageDestination !== "google_drive";
+  const hasDriveOutput =
+    value.outputFormats.docx ||
+    value.outputFormats.googleDocs ||
+    value.outputFormats.pdf;
+  if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
     return NextResponse.json(
       { error: "Pilih setidaknya satu format keluaran." },
       { status: 400 },
@@ -82,17 +95,45 @@ export async function POST(request: Request): Promise<Response> {
       exportPdf: value.outputFormats.pdf,
     };
     let links: DriveOutputLinks = { docxUrl: null, gdocsUrl: null, pdfUrl: null };
+    let docxBase64: ConversionDocumentResult["docxBase64"];
+    let pdfBase64: ConversionDocumentResult["pdfBase64"];
     const warnings: string[] = [];
     let driveFailed = false;
-    try {
-      links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
-    } catch (error) {
-      driveFailed = true;
-      warnings.push(
-        `Google Drive gagal menyimpan file: ${
-          error instanceof Error ? error.message : "kesalahan tidak diketahui"
-        }`,
-      );
+    if (downloadDirect) {
+      docxBase64 = built.buffer.toString("base64");
+      const pdf = await buildExamPdf(exam, built.title, {
+        columns: value.columns,
+        paperSize: value.paperSize,
+      });
+      pdfBase64 = pdf.toString("base64");
+    }
+    if (saveToGoogleDrive && hasDriveOutput) {
+      try {
+        links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
+      } catch (error) {
+        driveFailed = true;
+        warnings.push(
+          `Google Drive gagal menyimpan file: ${
+            error instanceof Error ? error.message : "kesalahan tidak diketahui"
+          }`,
+        );
+        if (!docxBase64) docxBase64 = built.buffer.toString("base64");
+        if (!pdfBase64) {
+          try {
+            const pdf = await buildExamPdf(exam, built.title, {
+              columns: value.columns,
+              paperSize: value.paperSize,
+            });
+            pdfBase64 = pdf.toString("base64");
+          } catch (pdfError) {
+            warnings.push(
+              `PDF langsung tidak dapat dibuat: ${
+                pdfError instanceof Error ? pdfError.message : "kesalahan tidak diketahui"
+              }`,
+            );
+          }
+        }
+      }
     }
 
     try {
@@ -106,7 +147,11 @@ export async function POST(request: Request): Promise<Response> {
         pdf_url: links.pdfUrl,
         total_pg: exam.pilihan_ganda.length,
         total_essay: exam.essay.length,
-        status: driveFailed ? "drive_failed" : "success",
+        status: driveFailed
+          ? "drive_failed"
+          : saveToGoogleDrive && hasDriveOutput
+            ? "success"
+            : "download_direct",
       });
     } catch (error) {
       warnings.push(
@@ -123,14 +168,10 @@ export async function POST(request: Request): Promise<Response> {
       totalPg: exam.pilihan_ganda.length,
       totalEssay: exam.essay.length,
       ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
-      ...(driveFailed
-        ? {
-            directDocx: {
-              filename: `${fileBaseName}.docx`,
-              base64: built.buffer.toString("base64"),
-            },
-          }
+      ...(docxBase64
+        ? { docxBase64, docxFilename: `${fileBaseName}.docx` }
         : {}),
+      ...(pdfBase64 ? { pdfBase64, pdfFilename: `${fileBaseName}.pdf` } : {}),
     };
     return NextResponse.json({ result });
   } catch (error) {
@@ -148,6 +189,13 @@ function isRenderRequest(value: unknown): value is RenderRequest {
   return (
     (value.columns === "1" || value.columns === "2") &&
     (value.paperSize === "A4" || value.paperSize === "F4") &&
+    (value.storageDestination === undefined ||
+      value.storageDestination === "direct" ||
+      value.storageDestination === "google_drive") &&
+    (value.saveToGoogleDrive === undefined ||
+      typeof value.saveToGoogleDrive === "boolean") &&
+    (value.downloadDirect === undefined ||
+      typeof value.downloadDirect === "boolean") &&
     typeof formats.docx === "boolean" &&
     typeof formats.googleDocs === "boolean" &&
     typeof formats.pdf === "boolean" &&

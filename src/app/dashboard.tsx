@@ -34,6 +34,7 @@ import type {
   ConversionDocumentResult,
   ConversionHistory,
   ConversionOutputMode,
+  DriveAuthMode,
   PreviewDocumentResult,
   PreviewEssayQuestion,
   PreviewMultipleChoiceQuestion,
@@ -65,8 +66,10 @@ export default function Dashboard({
   const [title, setTitle] = useState("");
   const [columns, setColumns] = useState<"1" | "2">("1");
   const [paperSize, setPaperSize] = useState<"A4" | "F4">("A4");
+  const [saveToGoogleDrive, setSaveToGoogleDrive] = useState(true);
+  const [downloadDirect, setDownloadDirect] = useState(true);
   const [exportDocx, setExportDocx] = useState(true);
-  const [exportGoogleDocs, setExportGoogleDocs] = useState(true);
+  const [exportGoogleDocs, setExportGoogleDocs] = useState(false);
   const [exportPdf, setExportPdf] = useState(true);
   const [status, setStatus] = useState<"idle" | "converting" | "success" | "error">("idle");
   const [activeStep, setActiveStep] = useState(-1);
@@ -81,6 +84,8 @@ export default function Dashboard({
   const [historyError, setHistoryError] = useState("");
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [userEmail, setUserEmail] = useState("");
+  const [driveAuthMode, setDriveAuthMode] = useState<DriveAuthMode>("not_configured");
+  const [driveStatusError, setDriveStatusError] = useState("");
   const [authError, setAuthError] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -101,6 +106,31 @@ export default function Dashboard({
         if (active) {
           setAuthError(
             error instanceof Error ? error.message : "Tidak dapat memuat akun aktif.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/drive-status", { cache: "no-store" })
+      .then(async (response) => {
+        const data = (await response.json()) as { mode?: DriveAuthMode; error?: string };
+        if (!response.ok || !data.mode) {
+          throw new Error(data.error || "Status Google Drive tidak dapat dimuat.");
+        }
+        if (active) {
+          setDriveAuthMode(data.mode);
+          setDriveStatusError("");
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setDriveStatusError(
+            error instanceof Error ? error.message : "Status Google Drive tidak dapat dimuat.",
           );
         }
       });
@@ -168,7 +198,8 @@ export default function Dashboard({
       setErrorMessage("Pilih setidaknya satu PDF soal terlebih dahulu.");
       return;
     }
-    if (!exportDocx && !exportGoogleDocs && !exportPdf) {
+    const hasDriveOutput = exportDocx || exportGoogleDocs || exportPdf;
+    if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
       setErrorMessage("Pilih setidaknya satu format keluaran.");
       return;
     }
@@ -185,6 +216,8 @@ export default function Dashboard({
     formData.append("title", title);
     formData.append("columns", columns);
     formData.append("paperSize", paperSize);
+    formData.append("saveToGoogleDrive", String(saveToGoogleDrive));
+    formData.append("downloadDirect", String(downloadDirect));
     formData.append("exportDocx", String(exportDocx));
     formData.append("exportGoogleDocs", String(exportGoogleDocs));
     formData.append("exportPdf", String(exportPdf));
@@ -290,7 +323,8 @@ export default function Dashboard({
   const savePreviewResult = async (index: number) => {
     const preview = previewResults[index];
     if (!preview?.exam) return;
-    if (!exportDocx && !exportGoogleDocs && !exportPdf) {
+    const hasDriveOutput = exportDocx || exportGoogleDocs || exportPdf;
+    if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
       setPreviewError("Pilih setidaknya satu format keluaran.");
       return;
     }
@@ -310,6 +344,8 @@ export default function Dashboard({
             googleDocs: exportGoogleDocs,
             pdf: exportPdf,
           },
+          saveToGoogleDrive,
+          downloadDirect,
           title: preview.exam.judul_dokumen,
           sourceFilename: preview.sourceFilename,
         }),
@@ -348,6 +384,8 @@ export default function Dashboard({
   };
 
   const isBusy = status === "converting" || isPreviewing || renderingIndex !== null;
+  const shouldUploadToDrive =
+    saveToGoogleDrive && (exportDocx || exportGoogleDocs || exportPdf);
 
   return (
     <main className="min-h-screen bg-canvas text-ink">
@@ -591,31 +629,78 @@ export default function Dashboard({
               </div>
 
               <fieldset className="mt-6">
-                <legend className="mb-3 text-sm font-semibold">Format keluaran</legend>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <OutputCheckbox
-                    checked={exportDocx}
-                    onChange={setExportDocx}
-                    title="Word"
-                    detail=".docx"
-                    icon={<FileText size={18} />}
-                  />
-                  <OutputCheckbox
-                    checked={exportGoogleDocs}
-                    onChange={setExportGoogleDocs}
-                    title="Google Docs"
-                    detail="Dokumen online"
-                    icon={<FileCheck2 size={18} />}
-                  />
-                  <OutputCheckbox
-                    checked={exportPdf}
-                    onChange={setExportPdf}
-                    title="PDF"
-                    detail="Siap dicetak"
-                    icon={<ArrowDownToLine size={18} />}
-                  />
+                <legend className="mb-2 text-sm font-semibold">Tujuan penyimpanan</legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 transition hover:border-teal/35">
+                    <input
+                      type="checkbox"
+                      checked={downloadDirect}
+                      onChange={(event) => setDownloadDirect(event.target.checked)}
+                      className="mt-1 accent-teal"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold">Unduh Langsung (DOCX &amp; PDF)</span>
+                      <span className="mt-1 block text-xs leading-5 text-muted">
+                        Buat file siap unduh di browser.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 transition hover:border-teal/35">
+                    <input
+                      type="checkbox"
+                      checked={saveToGoogleDrive}
+                      onChange={(event) => setSaveToGoogleDrive(event.target.checked)}
+                      className="mt-1 accent-teal"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold">Simpan ke Google Drive</span>
+                      <span className="mt-1 block text-xs leading-5 text-muted">
+                        Simpan salinan di Drive dan buat Google Docs bila dipilih.
+                      </span>
+                    </span>
+                  </label>
                 </div>
+                {saveToGoogleDrive && (
+                  <p className="mt-2 text-xs leading-5 text-muted">
+                    {driveStatusError
+                      ? driveStatusError
+                      : driveAuthMode === "oauth2"
+                        ? "OAuth2 akun Google terhubung."
+                        : driveAuthMode === "service_account"
+                          ? "Menggunakan Service Account Google Drive."
+                          : "Google Drive belum dikonfigurasi di server."}
+                  </p>
+                )}
               </fieldset>
+
+              {saveToGoogleDrive && (
+                <fieldset className="mt-6">
+                  <legend className="mb-3 text-sm font-semibold">Format Google Drive</legend>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <OutputCheckbox
+                      checked={exportDocx}
+                      onChange={setExportDocx}
+                      title="Word"
+                      detail=".docx"
+                      icon={<FileText size={18} />}
+                    />
+                    <OutputCheckbox
+                      checked={exportGoogleDocs}
+                      onChange={setExportGoogleDocs}
+                      title="Google Docs"
+                      detail="Dokumen online"
+                      icon={<FileCheck2 size={18} />}
+                    />
+                    <OutputCheckbox
+                      checked={exportPdf}
+                      onChange={setExportPdf}
+                      title="PDF"
+                      detail="Siap dicetak"
+                      icon={<ArrowDownToLine size={18} />}
+                    />
+                  </div>
+                </fieldset>
+              )}
             </section>
 
             {errorMessage && (
@@ -706,7 +791,13 @@ export default function Dashboard({
                         <span
                           className={`block text-sm font-semibold ${done || active ? "text-ink" : "text-slate-400"}`}
                         >
-                          {step}
+                          {index === 3
+                            ? shouldUploadToDrive
+                              ? downloadDirect
+                                ? "Membuat unduhan & menyimpan ke Google Drive"
+                                : step
+                              : "Menyiapkan file untuk diunduh"
+                            : step}
                         </span>
                         {active && activeLabel && (
                           <span className="mt-1 block text-xs text-muted">{activeLabel}</span>
@@ -729,7 +820,11 @@ export default function Dashboard({
               {status === "success" && (
                 <p className="mt-6 flex items-center gap-2 rounded-xl bg-teal/5 px-3 py-2.5 text-xs font-medium text-teal">
                   <CheckCircle2 size={16} />
-                  Dokumen berhasil disimpan.
+                  {downloadDirect && shouldUploadToDrive
+                    ? "Konversi selesai; unduhan dan status Drive tersedia di hasil."
+                    : downloadDirect
+                      ? "Dokumen siap diunduh."
+                      : "Dokumen berhasil disimpan."}
                 </p>
               )}
             </section>
@@ -807,6 +902,19 @@ function PreviewEditor({
   onSave,
   savingIndex,
 }: PreviewEditorProps) {
+  const [expandedQuestionKeys, setExpandedQuestionKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const questionKey = (resultIndex: number, kind: "pg" | "essay", index: number) =>
+    `${resultIndex}:${kind}:${index}`;
+  const toggleQuestion = (key: string) => {
+    setExpandedQuestionKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const editMultipleChoice = (
     resultIndex: number,
     questionIndex: number,
@@ -829,6 +937,30 @@ function PreviewEditor({
         index === questionIndex ? update(question) : question,
       ),
     }));
+  const updateQuestionAnswerKey = (
+    resultIndex: number,
+    nomor: number,
+    field: "jawaban" | "pembahasan",
+    value: string,
+  ) =>
+    updateExam(resultIndex, (exam) => {
+      const answerKeys = [...(exam.kunci_jawaban ?? [])];
+      const existingIndex = answerKeys.findIndex((entry) => entry.nomor === nomor);
+      if (existingIndex < 0) {
+        answerKeys.push({
+          nomor,
+          jawaban: field === "jawaban" ? value : "",
+          ...(field === "pembahasan" && value ? { pembahasan: value } : {}),
+        });
+      } else {
+        const existing = answerKeys[existingIndex];
+        answerKeys[existingIndex] =
+          field === "jawaban"
+            ? { ...existing, jawaban: value }
+            : { ...existing, pembahasan: value || undefined };
+      }
+      return { ...exam, kunci_jawaban: answerKeys };
+    });
 
   return (
     <section className="mt-8 space-y-5">
@@ -855,30 +987,8 @@ function PreviewEditor({
         return (
           <article
             key={`${result.sourceFilename}-${resultIndex}`}
-            className="space-y-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-card sm:p-7"
+            className="space-y-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-card sm:p-6"
           >
-            <header className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-bold">{result.sourceFilename}</h3>
-                <p className="mt-1 text-xs text-muted">
-                  {exam.pilihan_ganda.length} pilihan ganda · {exam.essay.length} esai
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSave(resultIndex)}
-                disabled={savingIndex !== null}
-                className="inline-flex items-center gap-2 rounded-xl bg-teal px-4 py-2.5 text-sm font-bold text-white transition hover:bg-teal/90 disabled:opacity-60"
-              >
-                {savingIndex === resultIndex ? (
-                  <LoaderCircle className="animate-spin" size={16} />
-                ) : (
-                  <Save size={16} />
-                )}
-                {savingIndex === resultIndex ? "Menyusun DOCX..." : "Simpan & buat DOCX"}
-              </button>
-            </header>
-
             <div className="grid gap-4 sm:grid-cols-2">
               <EditorTextarea
                 label="Judul dokumen"
@@ -898,41 +1008,123 @@ function PreviewEditor({
               />
             </div>
 
+            {(() => {
+              const questionKeys = [
+                ...exam.pilihan_ganda.map((_, index) =>
+                  questionKey(resultIndex, "pg", index),
+                ),
+                ...exam.essay.map((_, index) =>
+                  questionKey(resultIndex, "essay", index),
+                ),
+              ];
+              const allExpanded =
+                questionKeys.length > 0 &&
+                questionKeys.every((key) => expandedQuestionKeys.has(key));
+              const setQuestionExpansion = (expanded: boolean) => {
+                setExpandedQuestionKeys((current) => {
+                  const next = new Set(current);
+                  questionKeys.forEach((key) => {
+                    if (expanded) next.add(key);
+                    else next.delete(key);
+                  });
+                  return next;
+                });
+              };
+
+              return (
+                <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/95 p-2 shadow-sm backdrop-blur">
+                  <div className="mr-auto min-w-0 px-2">
+                    <h3 className="truncate text-sm font-bold">{result.sourceFilename}</h3>
+                    <p className="text-[11px] text-muted">
+                      {exam.pilihan_ganda.length} PG · {exam.essay.length} esai ·{" "}
+                      {exam.pilihan_ganda.length + exam.essay.length} soal
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuestionExpansion(!allExpanded)}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-muted hover:bg-slate-50"
+                  >
+                    {allExpanded ? "Ciutkan Semua" : "Buka Semua"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateExam(resultIndex, (current) => {
+                        const nomor =
+                          Math.max(
+                            0,
+                            ...current.pilihan_ganda.map((question) => question.nomor),
+                            ...current.essay.map((question) => question.nomor),
+                          ) + 1;
+                        return {
+                          ...current,
+                          pilihan_ganda: [
+                            ...current.pilihan_ganda,
+                            {
+                              nomor,
+                              pertanyaan: "",
+                              opsi_a: "",
+                              opsi_b: "",
+                              opsi_c: "",
+                              opsi_d: "",
+                              opsi_e: "",
+                            },
+                          ],
+                        };
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal/25 px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
+                  >
+                    <Plus size={14} />
+                    Tambah PG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateExam(resultIndex, (current) => ({
+                        ...current,
+                        essay: [
+                          ...current.essay,
+                          {
+                            nomor:
+                              Math.max(
+                                0,
+                                ...current.pilihan_ganda.map((question) => question.nomor),
+                                ...current.essay.map((question) => question.nomor),
+                              ) + 1,
+                            pertanyaan: "",
+                          },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal/25 px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
+                  >
+                    <Plus size={14} />
+                    Tambah Esai
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSave(resultIndex)}
+                    disabled={savingIndex !== null}
+                    className="inline-flex items-center gap-2 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-white transition hover:bg-teal/90 disabled:opacity-60"
+                  >
+                    {savingIndex === resultIndex ? (
+                      <LoaderCircle className="animate-spin" size={15} />
+                    ) : (
+                      <Save size={15} />
+                    )}
+                    {savingIndex === resultIndex
+                      ? "Membuat file..."
+                      : "Simpan & Generate File"}
+                  </button>
+                </div>
+              );
+            })()}
+
             <section className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <h4 className="font-bold">Pilihan ganda</h4>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateExam(resultIndex, (current) => {
-                      const nomor =
-                        Math.max(
-                          0,
-                          ...current.pilihan_ganda.map((question) => question.nomor),
-                          ...current.essay.map((question) => question.nomor),
-                        ) + 1;
-                      return {
-                        ...current,
-                        pilihan_ganda: [
-                          ...current.pilihan_ganda,
-                          {
-                            nomor,
-                            pertanyaan: "",
-                            opsi_a: "",
-                            opsi_b: "",
-                            opsi_c: "",
-                            opsi_d: "",
-                            opsi_e: "",
-                          },
-                        ],
-                      };
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal/25 px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
-                >
-                  <Plus size={14} />
-                  Tambah soal PG
-                </button>
               </div>
               {exam.pilihan_ganda.length === 0 && (
                 <p className="rounded-xl bg-slate-50 p-3 text-xs text-muted">
@@ -942,10 +1134,50 @@ function PreviewEditor({
               {exam.pilihan_ganda.map((question, questionIndex) => (
                 <section
                   key={`pg-${questionIndex}`}
-                  className="space-y-4 rounded-2xl border border-slate-200 p-4"
+                  className="overflow-hidden rounded-2xl border border-slate-200"
                 >
-                  <div className="flex items-center justify-between">
-                    <h5 className="text-sm font-bold">Soal {question.nomor}</h5>
+                  <button
+                    type="button"
+                    aria-expanded={expandedQuestionKeys.has(
+                      questionKey(resultIndex, "pg", questionIndex),
+                    )}
+                    onClick={() =>
+                      toggleQuestion(questionKey(resultIndex, "pg", questionIndex))
+                    }
+                    className="flex w-full items-center gap-2 p-2.5 text-left transition hover:bg-slate-50"
+                  >
+                    <span className="shrink-0 text-xs font-bold sm:text-sm">Soal {question.nomor}</span>
+                    <span className="shrink-0 rounded-full bg-teal/10 px-1.5 py-1 text-[9px] font-semibold text-teal sm:px-2 sm:text-[10px]">
+                      {question.tipe_soal === "pilihan_ganda_kompleks"
+                        ? "PG Kompleks"
+                        : question.tipe_soal === "benar_salah"
+                          ? "Benar/Salah"
+                          : "PG"}
+                    </span>
+                    {question.passage?.trim() && (
+                      <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-1 text-[9px] font-medium text-muted sm:px-2 sm:text-[10px]">
+                        <span className="hidden sm:inline">Ada Bacaan</span>
+                        <span className="sm:hidden">Bacaan</span>
+                      </span>
+                    )}
+                    {(question.gambar_crop || question.catatan_gambar) && (
+                      <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-1 text-[9px] font-medium text-amber-800 sm:px-2 sm:text-[10px]">
+                        <span className="hidden sm:inline">Ada Gambar</span>
+                        <span className="sm:hidden">Gambar</span>
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted">
+                      {question.pertanyaan || "Pertanyaan baru"}
+                    </span>
+                    <span className="shrink-0 text-xs font-semibold text-teal">
+                      {expandedQuestionKeys.has(questionKey(resultIndex, "pg", questionIndex))
+                        ? "Tutup"
+                        : "Buka"}
+                    </span>
+                  </button>
+                  {expandedQuestionKeys.has(questionKey(resultIndex, "pg", questionIndex)) && (
+                    <div className="space-y-4 border-t border-slate-100 p-4">
+                      <div className="flex justify-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -972,6 +1204,7 @@ function PreviewEditor({
                   <EditorTextarea
                     label="Bacaan / passage"
                     value={question.passage ?? ""}
+                    rows={3}
                     onChange={(value) =>
                       editMultipleChoice(resultIndex, questionIndex, (current) => ({
                         ...current,
@@ -982,6 +1215,7 @@ function PreviewEditor({
                   <EditorTextarea
                     label="Pertanyaan"
                     value={question.pertanyaan}
+                    rows={2}
                     onChange={(value) =>
                       editMultipleChoice(resultIndex, questionIndex, (current) => ({
                         ...current,
@@ -1022,6 +1256,40 @@ function PreviewEditor({
                       }))
                     }
                   />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <EditorTextarea
+                      label="Kunci jawaban"
+                      value={
+                        exam.kunci_jawaban?.find((answer) => answer.nomor === question.nomor)
+                          ?.jawaban ?? ""
+                      }
+                      rows={2}
+                      onChange={(value) =>
+                        updateQuestionAnswerKey(
+                          resultIndex,
+                          question.nomor,
+                          "jawaban",
+                          value,
+                        )
+                      }
+                    />
+                    <EditorTextarea
+                      label="Pembahasan"
+                      value={
+                        exam.kunci_jawaban?.find((answer) => answer.nomor === question.nomor)
+                          ?.pembahasan ?? ""
+                      }
+                      rows={2}
+                      onChange={(value) =>
+                        updateQuestionAnswerKey(
+                          resultIndex,
+                          question.nomor,
+                          "pembahasan",
+                          value,
+                        )
+                      }
+                    />
+                  </div>
                   {question.catatan_gambar && (
                     <EditorTextarea
                       label="Catatan gambar"
@@ -1035,6 +1303,8 @@ function PreviewEditor({
                       }
                     />
                   )}
+                    </div>
+                  )}
                 </section>
               ))}
             </section>
@@ -1042,38 +1312,50 @@ function PreviewEditor({
             <section className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <h4 className="font-bold">Esai</h4>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateExam(resultIndex, (current) => ({
-                      ...current,
-                      essay: [
-                        ...current.essay,
-                        {
-                          nomor:
-                            Math.max(
-                              0,
-                              ...current.pilihan_ganda.map((question) => question.nomor),
-                              ...current.essay.map((question) => question.nomor),
-                            ) + 1,
-                          pertanyaan: "",
-                        },
-                      ],
-                    }))
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal/25 px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
-                >
-                  <Plus size={14} />
-                  Tambah soal esai
-                </button>
               </div>
               {exam.essay.map((question, questionIndex) => (
                 <section
                   key={`essay-${questionIndex}`}
-                  className="space-y-4 rounded-2xl border border-slate-200 p-4"
+                  className="overflow-hidden rounded-2xl border border-slate-200"
                 >
-                  <div className="flex items-center justify-between">
-                    <h5 className="text-sm font-bold">Soal {question.nomor}</h5>
+                  <button
+                    type="button"
+                    aria-expanded={expandedQuestionKeys.has(
+                      questionKey(resultIndex, "essay", questionIndex),
+                    )}
+                    onClick={() =>
+                      toggleQuestion(questionKey(resultIndex, "essay", questionIndex))
+                    }
+                    className="flex w-full items-center gap-2 p-2.5 text-left transition hover:bg-slate-50"
+                  >
+                    <span className="shrink-0 text-xs font-bold sm:text-sm">Soal {question.nomor}</span>
+                    <span className="shrink-0 rounded-full bg-violet-50 px-1.5 py-1 text-[9px] font-semibold text-violet-700 sm:px-2 sm:text-[10px]">
+                      {question.tipe_soal === "benar_salah" ? "Benar/Salah" : "Esai"}
+                    </span>
+                    {question.passage?.trim() && (
+                      <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-1 text-[9px] font-medium text-muted sm:px-2 sm:text-[10px]">
+                        <span className="hidden sm:inline">Ada Bacaan</span>
+                        <span className="sm:hidden">Bacaan</span>
+                      </span>
+                    )}
+                    {(question.gambar_crop || question.catatan_gambar) && (
+                      <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-1 text-[9px] font-medium text-amber-800 sm:px-2 sm:text-[10px]">
+                        <span className="hidden sm:inline">Ada Gambar</span>
+                        <span className="sm:hidden">Gambar</span>
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted">
+                      {question.pertanyaan || "Pertanyaan baru"}
+                    </span>
+                    <span className="shrink-0 text-xs font-semibold text-teal">
+                      {expandedQuestionKeys.has(questionKey(resultIndex, "essay", questionIndex))
+                        ? "Tutup"
+                        : "Buka"}
+                    </span>
+                  </button>
+                  {expandedQuestionKeys.has(questionKey(resultIndex, "essay", questionIndex)) && (
+                    <div className="space-y-4 border-t border-slate-100 p-4">
+                      <div className="flex justify-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -1098,6 +1380,7 @@ function PreviewEditor({
                   <EditorTextarea
                     label="Bacaan / passage"
                     value={question.passage ?? ""}
+                    rows={3}
                     onChange={(value) =>
                       editEssay(resultIndex, questionIndex, (current) => ({
                         ...current,
@@ -1108,6 +1391,7 @@ function PreviewEditor({
                   <EditorTextarea
                     label="Pertanyaan"
                     value={question.pertanyaan}
+                    rows={2}
                     onChange={(value) =>
                       editEssay(resultIndex, questionIndex, (current) => ({
                         ...current,
@@ -1124,6 +1408,40 @@ function PreviewEditor({
                       }))
                     }
                   />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <EditorTextarea
+                      label="Kunci jawaban"
+                      value={
+                        exam.kunci_jawaban?.find((answer) => answer.nomor === question.nomor)
+                          ?.jawaban ?? ""
+                      }
+                      rows={2}
+                      onChange={(value) =>
+                        updateQuestionAnswerKey(
+                          resultIndex,
+                          question.nomor,
+                          "jawaban",
+                          value,
+                        )
+                      }
+                    />
+                    <EditorTextarea
+                      label="Pembahasan"
+                      value={
+                        exam.kunci_jawaban?.find((answer) => answer.nomor === question.nomor)
+                          ?.pembahasan ?? ""
+                      }
+                      rows={2}
+                      onChange={(value) =>
+                        updateQuestionAnswerKey(
+                          resultIndex,
+                          question.nomor,
+                          "pembahasan",
+                          value,
+                        )
+                      }
+                    />
+                  </div>
                   {question.catatan_gambar && (
                     <EditorTextarea
                       label="Catatan gambar"
@@ -1137,13 +1455,18 @@ function PreviewEditor({
                       }
                     />
                   )}
+                    </div>
+                  )}
                 </section>
               ))}
             </section>
 
-            <section className="space-y-3 rounded-2xl bg-slate-50 p-4">
+            <details className="space-y-3 rounded-2xl bg-slate-50 p-4">
+              <summary className="cursor-pointer font-bold">
+                Kunci jawaban &amp; pembahasan ({(exam.kunci_jawaban ?? []).length})
+              </summary>
+              <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between gap-3">
-                <h4 className="font-bold">Kunci jawaban &amp; pembahasan</h4>
                 <button
                   type="button"
                   onClick={() =>
@@ -1233,7 +1556,8 @@ function PreviewEditor({
               {(exam.kunci_jawaban ?? []).length === 0 && (
                 <p className="text-xs text-muted">Belum ada kunci jawaban.</p>
               )}
-            </section>
+              </div>
+            </details>
           </article>
         );
       })}
@@ -1450,20 +1774,30 @@ function ResultCard({ result }: { result: ConversionDocumentResult }) {
             {result.links.gdocsUrl && (
               <ResultLink href={result.links.gdocsUrl} label="Buka Google Docs" />
             )}
-            {result.links.docxUrl && (
-              <ResultLink href={result.links.docxUrl} label="Buka / unduh DOCX" />
-            )}
-            {result.links.pdfUrl && <ResultLink href={result.links.pdfUrl} label="Buka PDF" />}
-            {result.directDocx && (
+            {result.docxBase64 ? (
               <a
-                href={`data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.directDocx.base64}`}
-                download={result.directDocx.filename}
+                href={`data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.docxBase64}`}
+                download={result.docxFilename ?? `${result.title}.docx`}
                 className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/[0.03] px-3 py-2.5 text-sm font-semibold text-teal transition hover:bg-teal/10"
               >
-                Unduh DOCX langsung
+                Unduh DOCX
                 <ArrowDownToLine size={15} />
               </a>
-            )}
+            ) : result.links.docxUrl ? (
+              <ResultLink href={result.links.docxUrl} label="Unduh DOCX" />
+            ) : null}
+            {result.pdfBase64 ? (
+              <a
+                href={`data:application/pdf;base64,${result.pdfBase64}`}
+                download={result.pdfFilename ?? `${result.title}.pdf`}
+                className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/[0.03] px-3 py-2.5 text-sm font-semibold text-teal transition hover:bg-teal/10"
+              >
+                Unduh PDF
+                <ArrowDownToLine size={15} />
+              </a>
+            ) : result.links.pdfUrl ? (
+              <ResultLink href={result.links.pdfUrl} label="Unduh PDF" />
+            ) : null}
           </div>
         </>
       )}

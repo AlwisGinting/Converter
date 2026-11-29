@@ -128,9 +128,16 @@ export interface ConversionDocumentResult {
   totalPg: number;
   totalEssay: number;
   warning?: string;
-  directDocx?: { filename: string; base64: string };
+  docxBase64?: string;
+  pdfBase64?: string;
+  docxFilename?: string;
+  pdfFilename?: string;
   error?: string;
 }
+
+export type StorageDestination = "direct" | "google_drive";
+
+export type DriveAuthMode = "oauth2" | "service_account" | "not_configured";
 
 export interface ConversionBatchResult {
   outputMode: ConversionOutputMode;

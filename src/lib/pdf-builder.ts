@@ -1,0 +1,531 @@
+import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFPage,
+} from "pdf-lib";
+import type { ParsedExam } from "@/lib/types";
+
+interface PdfOptions {
+  columns: "1" | "2";
+  paperSize: "A4" | "F4";
+}
+
+interface TextOptions {
+  font?: PDFFont;
+  size?: number;
+  indent?: number;
+  before?: number;
+  after?: number;
+  lineHeight?: number;
+}
+
+const symbolFallbacks: Record<string, string> = {
+  "×": "x",
+  "÷": "/",
+  "±": "+/-",
+  "≈": "~=",
+  "≠": "!=",
+  "≤": "<=",
+  "≥": ">=",
+  "√": "sqrt",
+  "π": "pi",
+  "α": "alpha",
+  "β": "beta",
+  "γ": "gamma",
+  "δ": "delta",
+  "Δ": "Delta",
+  "θ": "theta",
+  "λ": "lambda",
+  "μ": "mu",
+  "ρ": "rho",
+  "Σ": "Sigma",
+  "Ω": "Omega",
+  "°": " deg",
+  "→": "->",
+  "←": "<-",
+  "↔": "<->",
+  "·": "*",
+  "∫": "integral",
+  "∂": "d",
+  "∞": "infinity",
+  "₊": "+",
+  "₋": "-",
+  "⁺": "+",
+  "⁻": "-",
+};
+
+export async function buildExamPdf(
+  exam: ParsedExam,
+  title: string,
+  options: PdfOptions,
+): Promise<Buffer> {
+  const document = await PDFDocument.create();
+  document.setTitle(title);
+  const regular = await document.embedFont(StandardFonts.TimesRoman);
+  const bold = await document.embedFont(StandardFonts.TimesRomanBold);
+  const italic = await document.embedFont(StandardFonts.TimesRomanItalic);
+  const writer = new ExamPdfWriter(document, title, exam.mata_pelajaran, options, {
+    regular,
+    bold,
+    italic,
+  });
+
+  writer.addPage();
+  writer.writeSectionHeading("PILIHAN GANDA");
+  let previousPassage = "";
+  for (const question of exam.pilihan_ganda) {
+    const passage = question.passage?.trim() ?? "";
+    if (passage && passage !== previousPassage) {
+      writer.writeParagraph("Bacalah teks berikut untuk menjawab soal terkait:", {
+        font: bold,
+        size: 10,
+        after: 2,
+      });
+      writer.writeParagraph(passage, { size: 10, indent: 8, after: 8, lineHeight: 13 });
+      previousPassage = passage;
+    }
+    if (question.gambar_crop) {
+      await writer.writeImage(question.gambar_crop.buffer);
+    }
+    writer.writeHangingParagraph(`${question.nomor}. `, question.pertanyaan, {
+      font: regular,
+      size: 11,
+      after: 4,
+      lineHeight: 14,
+    });
+
+    if (question.pernyataan_bs?.length) {
+      writer.writeTrueFalseTable(question.pernyataan_bs.map((statement) => statement.teks));
+    } else {
+      const options: [string, string][] = [
+        ["A", question.opsi_a],
+        ["B", question.opsi_b],
+        ["C", question.opsi_c],
+        ["D", question.opsi_d],
+        ...(question.opsi_e ? [["E", question.opsi_e] as [string, string]] : []),
+      ];
+      for (const [label, value] of options) {
+        if (value.trim()) {
+          writer.writeHangingParagraph(`${label}. `, value, {
+            size: 10,
+            indent: 12,
+            after: 2,
+            lineHeight: 12,
+          });
+        }
+      }
+    }
+    if (question.catatan_gambar) {
+      writer.writeParagraph(`[Catatan gambar: ${question.catatan_gambar}]`, {
+        font: italic,
+        size: 9,
+        indent: 12,
+        after: 7,
+      });
+    }
+  }
+
+  if (exam.essay.length > 0) {
+    writer.writeSectionHeading("ESSAY");
+    for (const question of exam.essay) {
+      const passage = question.passage?.trim() ?? "";
+      if (passage && passage !== previousPassage) {
+        writer.writeParagraph("Bacalah teks berikut untuk menjawab soal terkait:", {
+          font: bold,
+          size: 10,
+          after: 2,
+        });
+        writer.writeParagraph(passage, { size: 10, indent: 8, after: 8, lineHeight: 13 });
+        previousPassage = passage;
+      }
+      if (question.gambar_crop) {
+        await writer.writeImage(question.gambar_crop.buffer);
+      }
+      writer.writeHangingParagraph(`${question.nomor}. `, question.pertanyaan, {
+        size: 11,
+        after: 5,
+        lineHeight: 14,
+      });
+      if (question.pernyataan_bs?.length) {
+        writer.writeTrueFalseTable(question.pernyataan_bs.map((statement) => statement.teks));
+      }
+      if (question.catatan_gambar) {
+        writer.writeParagraph(`[Catatan gambar: ${question.catatan_gambar}]`, {
+          font: italic,
+          size: 9,
+          indent: 12,
+          after: 7,
+        });
+      }
+    }
+  }
+
+  if (exam.kunci_jawaban?.length) {
+    writer.startNewPage();
+    writer.writeSectionHeading("KUNCI JAWABAN & PEMBAHASAN");
+    for (const answer of exam.kunci_jawaban) {
+      writer.writeHangingParagraph(`${answer.nomor}. Jawaban: `, answer.jawaban, {
+        font: regular,
+        size: 10,
+        after: answer.pembahasan ? 2 : 8,
+        lineHeight: 13,
+      });
+      if (answer.pembahasan?.trim()) {
+        writer.writeParagraph(`Pembahasan: ${answer.pembahasan}`, {
+          size: 10,
+          indent: 14,
+          after: 8,
+          lineHeight: 13,
+        });
+      }
+    }
+  }
+
+  return Buffer.from(await document.save());
+}
+
+class ExamPdfWriter {
+  private readonly pageSize: [number, number];
+  private readonly margin = 42;
+  private readonly columnGap = 20;
+  private readonly columnCount: number;
+  private readonly columnWidth: number;
+  private readonly bottom = 38;
+  private readonly regular: PDFFont;
+  private readonly bold: PDFFont;
+  private readonly italic: PDFFont;
+  private page!: PDFPage;
+  private pageNumber = 0;
+  private columnIndex = 0;
+  private y = 0;
+  private contentTop = 0;
+
+  constructor(
+    private readonly document: PDFDocument,
+    private readonly title: string,
+    private readonly subject: string,
+    options: PdfOptions,
+    fonts: { regular: PDFFont; bold: PDFFont; italic: PDFFont },
+  ) {
+    this.pageSize =
+      options.paperSize === "A4" ? [595.28, 841.89] : [612, 936];
+    this.columnCount = options.columns === "2" ? 2 : 1;
+    this.columnWidth =
+      (this.pageSize[0] -
+        this.margin * 2 -
+        this.columnGap * (this.columnCount - 1)) /
+      this.columnCount;
+    this.regular = fonts.regular;
+    this.bold = fonts.bold;
+    this.italic = fonts.italic;
+  }
+
+  addPage(): void {
+    this.page = this.document.addPage(this.pageSize);
+    this.pageNumber += 1;
+    this.columnIndex = 0;
+    const headerWidth = this.pageSize[0] - this.margin * 2;
+    let titleSize = 14;
+    const safeTitle = safePdfText(this.title, this.bold);
+    while (
+      titleSize > 9 &&
+      this.bold.widthOfTextAtSize(safeTitle, titleSize) > headerWidth
+    ) {
+      titleSize -= 1;
+    }
+    const top = this.pageSize[1] - this.margin;
+    this.page.drawText(safeTitle, {
+      x: this.margin,
+      y: top - titleSize,
+      size: titleSize,
+      font: this.bold,
+      color: rgb(0.08, 0.19, 0.22),
+    });
+    const safeSubject = safePdfText(this.subject, this.regular);
+    this.page.drawText(safeSubject, {
+      x: this.margin,
+      y: top - titleSize - 17,
+      size: 10,
+      font: this.regular,
+      color: rgb(0.3, 0.36, 0.38),
+    });
+    this.page.drawLine({
+      start: { x: this.margin, y: top - titleSize - 25 },
+      end: { x: this.pageSize[0] - this.margin, y: top - titleSize - 25 },
+      thickness: 0.8,
+      color: rgb(0.1, 0.48, 0.48),
+    });
+    this.contentTop = top - titleSize - 39;
+    this.y = this.contentTop;
+    this.page.drawText(String(this.pageNumber), {
+      x: this.pageSize[0] - this.margin,
+      y: 18,
+      size: 8,
+      font: this.regular,
+      color: rgb(0.48, 0.52, 0.53),
+    });
+  }
+
+  startNewPage(): void {
+    this.addPage();
+  }
+
+  writeSectionHeading(text: string): void {
+    this.ensureSpace(28);
+    const safe = safePdfText(text, this.bold);
+    this.y -= 10;
+    this.page.drawText(safe, {
+      x: this.columnX(),
+      y: this.y - 12,
+      size: 12,
+      font: this.bold,
+      color: rgb(0.08, 0.19, 0.22),
+    });
+    this.y -= 23;
+  }
+
+  writeParagraph(text: string, options: TextOptions = {}): void {
+    const font = options.font ?? this.regular;
+    const size = options.size ?? 10;
+    const lineHeight = options.lineHeight ?? size * 1.35;
+    const indent = options.indent ?? 0;
+    this.y -= options.before ?? 0;
+    const lines = wrapText(
+      safePdfText(text, font),
+      font,
+      size,
+      this.columnWidth - indent,
+    );
+    for (const line of lines) {
+      this.ensureSpace(lineHeight);
+      if (line) {
+        this.page.drawText(line, {
+          x: this.columnX() + indent,
+          y: this.y - size,
+          size,
+          font,
+          color: rgb(0.12, 0.14, 0.15),
+        });
+      }
+      this.y -= lineHeight;
+    }
+    this.y -= options.after ?? 0;
+  }
+
+  writeHangingParagraph(prefix: string, text: string, options: TextOptions = {}): void {
+    const font = options.font ?? this.regular;
+    const size = options.size ?? 10;
+    const lineHeight = options.lineHeight ?? size * 1.35;
+    const safePrefix = safePdfText(prefix, font);
+    const safeText = safePdfText(text, font);
+    const prefixWidth = font.widthOfTextAtSize(safePrefix, size);
+    const indent = options.indent ?? Math.max(prefixWidth + 3, 14);
+    const lines = wrapFirstPrefixedLine(
+      safeText,
+      font,
+      size,
+      this.columnWidth,
+      Math.max(12, this.columnWidth - prefixWidth),
+    );
+    this.y -= options.before ?? 0;
+    lines.forEach((line, index) => {
+      this.ensureSpace(lineHeight);
+      this.page.drawText(`${index === 0 ? safePrefix : ""}${line}`, {
+        x: this.columnX() + (index === 0 ? 0 : indent),
+        y: this.y - size,
+        size,
+        font,
+        color: rgb(0.12, 0.14, 0.15),
+      });
+      this.y -= lineHeight;
+    });
+    this.y -= options.after ?? 0;
+  }
+
+  async writeImage(buffer: Buffer): Promise<void> {
+    const image = await this.document.embedPng(buffer);
+    const maxWidth = this.columnWidth;
+    const maxHeight = (this.pageSize[1] - this.contentTop - this.bottom) * 0.45;
+    const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+    const width = image.width * scale;
+    const height = image.height * scale;
+    this.ensureSpace(height + 8);
+    this.page.drawImage(image, {
+      x: this.columnX(),
+      y: this.y - height,
+      width,
+      height,
+    });
+    this.y -= height + 8;
+  }
+
+  writeTrueFalseTable(statements: string[]): void {
+    const noWidth = 28;
+    const answerWidth = Math.min(76, this.columnWidth * 0.28);
+    const statementWidth = this.columnWidth - noWidth - answerWidth;
+    const rows: { cells: string[]; header: boolean }[] = [
+      { cells: ["No", "Pernyataan", "Benar / Salah"], header: true },
+      ...statements.map((statement, index) => ({
+        cells: [String(index + 1), statement, ""],
+        header: false,
+      })),
+    ];
+    for (const row of rows) {
+      const size = row.header ? 8 : 9;
+      const font = row.header ? this.bold : this.regular;
+      const widths = [noWidth, statementWidth, answerWidth];
+      const cellLines = row.cells.map((cell, index) =>
+        wrapText(
+          safePdfText(cell, font),
+          font,
+          size,
+          widths[index] - 8,
+        ),
+      );
+      const lineCount = Math.max(1, ...cellLines.map((lines) => lines.length));
+      const rowHeight = Math.max(22, lineCount * 11 + 8);
+      this.ensureSpace(rowHeight);
+      let x = this.columnX();
+      row.cells.forEach((_, index) => {
+        this.page.drawRectangle({
+          x,
+          y: this.y - rowHeight,
+          width: widths[index],
+          height: rowHeight,
+          borderColor: rgb(0.63, 0.67, 0.68),
+          borderWidth: 0.5,
+          ...(row.header ? { color: rgb(0.93, 0.96, 0.96) } : {}),
+        });
+        cellLines[index].forEach((line, lineIndex) => {
+          this.page.drawText(line, {
+            x: x + 4,
+            y: this.y - 13 - lineIndex * 11,
+            size,
+            font,
+            color: rgb(0.12, 0.14, 0.15),
+          });
+        });
+        x += widths[index];
+      });
+      this.y -= rowHeight;
+    }
+    this.y -= 8;
+  }
+
+  private ensureSpace(height: number): void {
+    if (this.y - height >= this.bottom) return;
+    if (this.columnIndex + 1 < this.columnCount) {
+      this.columnIndex += 1;
+      this.y = this.contentTop;
+      return;
+    }
+    this.addPage();
+  }
+
+  private columnX(): number {
+    return this.margin + this.columnIndex * (this.columnWidth + this.columnGap);
+  }
+}
+
+function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const output: string[] = [];
+  for (const paragraph of text.split(/\r?\n/)) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      output.push("");
+      continue;
+    }
+    let line = "";
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+        line = candidate;
+        continue;
+      }
+      if (line) output.push(line);
+      line = fitLongWord(word, font, size, maxWidth);
+      if (line !== word) {
+        const fragments = splitLongWord(word, font, size, maxWidth);
+        output.push(...fragments.slice(0, -1));
+        line = fragments.at(-1) ?? "";
+      }
+    }
+    if (line) output.push(line);
+  }
+  return output.length > 0 ? output : [""];
+}
+
+function wrapFirstPrefixedLine(
+  text: string,
+  font: PDFFont,
+  size: number,
+  fullWidth: number,
+  firstLineWidth: number,
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [""];
+  const lines: string[] = [];
+  let line = "";
+  let width = firstLineWidth;
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) <= width) {
+      line = candidate;
+      continue;
+    }
+    if (line) lines.push(line);
+    width = fullWidth;
+    line = fitLongWord(word, font, size, width);
+    if (line !== word) {
+      const fragments = splitLongWord(word, font, size, width);
+      lines.push(...fragments.slice(0, -1));
+      line = fragments.at(-1) ?? "";
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length > 0 ? lines : [""];
+}
+
+function fitLongWord(word: string, font: PDFFont, size: number, maxWidth: number): string {
+  return font.widthOfTextAtSize(word, size) <= maxWidth
+    ? word
+    : splitLongWord(word, font, size, maxWidth)[0] ?? "";
+}
+
+function splitLongWord(word: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const fragments: string[] = [];
+  let current = "";
+  for (const character of Array.from(word)) {
+    const candidate = current + character;
+    if (current && font.widthOfTextAtSize(candidate, size) > maxWidth) {
+      fragments.push(current);
+      current = character;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) fragments.push(current);
+  return fragments;
+}
+
+function safePdfText(text: string, font: PDFFont): string {
+  const normalized = text
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "");
+  let result = "";
+  for (const character of Array.from(normalized)) {
+    const replacement = symbolFallbacks[character] ?? character;
+    for (const replacementCharacter of Array.from(replacement)) {
+      try {
+        font.encodeText(replacementCharacter);
+        result += replacementCharacter;
+      } catch {
+        result += "?";
+      }
+    }
+  }
+  return result;
+}

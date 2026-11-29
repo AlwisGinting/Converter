@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildExamDocx } from "@/lib/docx-builder";
+import { buildExamPdf } from "@/lib/pdf-builder";
 import { extractExamFromPdf, getExamPdfPageCount } from "@/lib/gemini-parser";
 import { cropQuestionImages } from "@/lib/image-cropper";
 import { uploadExamOutputs } from "@/lib/google-drive";
@@ -82,16 +83,48 @@ export async function POST(request: Request): Promise<Response> {
   const outputMode: ConversionOutputMode =
     requestedMode === "merged" ? "merged" : "separate";
 
+  const requestedStorage = formData.get("storageDestination");
+  if (
+    requestedStorage !== null &&
+    requestedStorage !== "direct" &&
+    requestedStorage !== "google_drive"
+  ) {
+    return NextResponse.json(
+      { error: "storageDestination harus bernilai direct atau google_drive." },
+      { status: 400 },
+    );
+  }
+  const requestedDriveToggle = formData.get("saveToGoogleDrive");
+  const requestedDirectToggle = formData.get("downloadDirect");
+  if (
+    (requestedDriveToggle !== null &&
+      requestedDriveToggle !== "true" &&
+      requestedDriveToggle !== "false") ||
+    (requestedDirectToggle !== null &&
+      requestedDirectToggle !== "true" &&
+      requestedDirectToggle !== "false")
+  ) {
+    return NextResponse.json(
+      { error: "Opsi penyimpanan harus bernilai true atau false." },
+      { status: 400 },
+    );
+  }
+  const saveToGoogleDrive =
+    requestedDriveToggle === null
+      ? requestedStorage !== "direct"
+      : requestedDriveToggle === "true";
+  const downloadDirect =
+    requestedDirectToggle === null
+      ? requestedStorage === null || requestedStorage === "direct"
+      : requestedDirectToggle === "true";
   const outputOptions: DriveOutputOptions = {
     exportDocx: formData.get("exportDocx") === "true",
     exportGoogleDocs: formData.get("exportGoogleDocs") === "true",
     exportPdf: formData.get("exportPdf") === "true",
   };
-  if (
-    !outputOptions.exportDocx &&
-    !outputOptions.exportGoogleDocs &&
-    !outputOptions.exportPdf
-  ) {
+  const hasDriveOutput =
+    outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf;
+  if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
     return NextResponse.json(
       { error: "Pilih setidaknya satu format keluaran." },
       { status: 400 },
@@ -169,7 +202,9 @@ export async function POST(request: Request): Promise<Response> {
             send({
               type: "progress",
               step: 3,
-              label: "Menyimpan dokumen gabungan ke Google Drive",
+              label: saveToGoogleDrive && hasDriveOutput
+                ? "Menyimpan dokumen gabungan ke Google Drive"
+                : "Menyiapkan file unduhan",
             });
             results = [
               await buildAndSaveExam({
@@ -180,6 +215,8 @@ export async function POST(request: Request): Promise<Response> {
                 columns,
                 paperSize,
                 outputOptions,
+                saveToGoogleDrive,
+                downloadDirect,
               }),
             ];
           } else {
@@ -219,7 +256,10 @@ export async function POST(request: Request): Promise<Response> {
             send({
               type: "progress",
               step: 3,
-              label: `Menyimpan ${files.length} hasil ke Google Drive`,
+              label:
+                saveToGoogleDrive && hasDriveOutput
+                  ? `Menyimpan ${files.length} hasil ke Google Drive`
+                  : "Menyiapkan file unduhan",
             });
             results = await Promise.all(
               extractions.map(async (extraction, index) => {
@@ -240,6 +280,8 @@ export async function POST(request: Request): Promise<Response> {
                     columns,
                     paperSize,
                     outputOptions,
+                    saveToGoogleDrive,
+                    downloadDirect,
                   });
                 } catch (error) {
                   return failedResult(
@@ -294,6 +336,8 @@ async function buildAndSaveExam({
   columns,
   paperSize,
   outputOptions,
+  saveToGoogleDrive,
+  downloadDirect,
 }: {
   exam: ParsedExam;
   sourceFilename: string;
@@ -302,6 +346,8 @@ async function buildAndSaveExam({
   columns: "1" | "2";
   paperSize: "A4" | "F4";
   outputOptions: DriveOutputOptions;
+  saveToGoogleDrive: boolean;
+  downloadDirect: boolean;
 }): Promise<ConversionDocumentResult> {
   const built = await buildExamDocx(exam, { columns, paperSize, title });
   const safeBaseName = built.title
@@ -312,17 +358,41 @@ async function buildAndSaveExam({
   const fileBaseName = safeBaseName || "NusaDoc Exam";
   const warnings: string[] = [];
   let links: DriveOutputLinks = { docxUrl: null, gdocsUrl: null, pdfUrl: null };
+  const hasDriveOutput =
+    outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf;
+  let docxBase64: ConversionDocumentResult["docxBase64"];
+  let pdfBase64: ConversionDocumentResult["pdfBase64"];
   let driveFailed = false;
 
-  try {
-    links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
-  } catch (error) {
-    driveFailed = true;
-    warnings.push(
-      `Google Drive gagal menyimpan file: ${
-        error instanceof Error ? error.message : "kesalahan tidak diketahui"
-      }`,
-    );
+  if (downloadDirect) {
+    docxBase64 = built.buffer.toString("base64");
+    const pdf = await buildExamPdf(exam, built.title, { columns, paperSize });
+    pdfBase64 = pdf.toString("base64");
+  }
+  if (saveToGoogleDrive && (outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf)) {
+    try {
+      links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
+    } catch (error) {
+      driveFailed = true;
+      warnings.push(
+        `Google Drive gagal menyimpan file: ${
+          error instanceof Error ? error.message : "kesalahan tidak diketahui"
+        }`,
+      );
+      if (!docxBase64) docxBase64 = built.buffer.toString("base64");
+      if (!pdfBase64) {
+        try {
+          const pdf = await buildExamPdf(exam, built.title, { columns, paperSize });
+          pdfBase64 = pdf.toString("base64");
+        } catch (pdfError) {
+          warnings.push(
+            `PDF langsung tidak dapat dibuat: ${
+              pdfError instanceof Error ? pdfError.message : "kesalahan tidak diketahui"
+            }`,
+          );
+        }
+      }
+    }
   }
 
   try {
@@ -336,7 +406,11 @@ async function buildAndSaveExam({
       pdf_url: links.pdfUrl,
       total_pg: exam.pilihan_ganda.length,
       total_essay: exam.essay.length,
-      status: driveFailed ? "drive_failed" : "success",
+      status: driveFailed
+        ? "drive_failed"
+        : saveToGoogleDrive && hasDriveOutput
+          ? "success"
+          : "download_direct",
     });
   } catch (error) {
     warnings.push(
@@ -353,14 +427,10 @@ async function buildAndSaveExam({
     totalPg: exam.pilihan_ganda.length,
     totalEssay: exam.essay.length,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
-    ...(driveFailed
-      ? {
-          directDocx: {
-            filename: `${fileBaseName}.docx`,
-            base64: built.buffer.toString("base64"),
-          },
-        }
+    ...(docxBase64
+      ? { docxBase64, docxFilename: `${fileBaseName}.docx` }
       : {}),
+    ...(pdfBase64 ? { pdfBase64, pdfFilename: `${fileBaseName}.pdf` } : {}),
   };
 }
 

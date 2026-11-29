@@ -1,6 +1,7 @@
 import { google, type drive_v3 } from "googleapis";
 import { Readable } from "node:stream";
 import type {
+  DriveAuthMode,
   DriveOutputLinks,
   DriveOutputOptions,
 } from "@/lib/types";
@@ -33,8 +34,8 @@ async function uploadExamOutputsToDrive(
   }
 
   const drive = getDriveClient();
-  const folderId = process.env.GOOGLE_DRIVE_FOLDER_ID;
-  if (!folderId) throw new Error("GOOGLE_DRIVE_FOLDER_ID is not configured.");
+  const folderId = process.env.GOOGLE_DRIVE_FOLDER_ID?.trim();
+  const parents = folderId ? [folderId] : undefined;
 
   const links: DriveOutputLinks = {
     docxUrl: null,
@@ -49,7 +50,7 @@ async function uploadExamOutputsToDrive(
           {
             name: `${fileBaseName}.docx`,
             mimeType: DOCX_MIME,
-            parents: [folderId],
+            ...(parents ? { parents } : {}),
           },
           docxBuffer,
           DOCX_MIME,
@@ -64,7 +65,7 @@ async function uploadExamOutputsToDrive(
             {
               name: fileBaseName,
               mimeType: GOOGLE_DOCS_MIME,
-              parents: [folderId],
+              ...(parents ? { parents } : {}),
             },
             docxBuffer,
             DOCX_MIME,
@@ -91,7 +92,7 @@ async function uploadExamOutputsToDrive(
 
   const pdfUpload =
     options.exportPdf && googleDocId
-      ? uploadPdfExport(drive, googleDocId, fileBaseName, folderId)
+      ? uploadPdfExport(drive, googleDocId, fileBaseName, parents)
       : Promise.resolve(null);
   const [docxResult, pdfFile] = await Promise.all([docxUpload, pdfUpload]);
 
@@ -116,7 +117,7 @@ async function uploadPdfExport(
   drive: drive_v3.Drive,
   googleDocId: string,
   fileBaseName: string,
-  folderId: string,
+  parents: string[] | undefined,
 ): Promise<drive_v3.Schema$File> {
   const exported = await drive.files.export(
     { fileId: googleDocId, mimeType: PDF_MIME },
@@ -128,7 +129,7 @@ async function uploadPdfExport(
     {
       name: `${fileBaseName}.pdf`,
       mimeType: PDF_MIME,
-      parents: [folderId],
+      ...(parents ? { parents } : {}),
     },
     pdfBuffer,
     PDF_MIME,
@@ -145,17 +146,18 @@ function captureUpload(
 }
 
 export function getDriveClient(): drive_v3.Drive {
+  const authMode = getDriveAuthMode();
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
-  if (clientId && clientSecret && refreshToken) {
+  if (authMode === "oauth2" && clientId && clientSecret && refreshToken) {
     const auth = new google.auth.OAuth2(clientId, clientSecret);
     auth.setCredentials({ refresh_token: refreshToken });
     return google.drive({ version: "v3", auth });
   }
 
   const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
-  if (serviceAccountJson) {
+  if (authMode === "service_account" && serviceAccountJson) {
     let credentials: Record<string, unknown>;
     try {
       credentials = JSON.parse(serviceAccountJson) as Record<string, unknown>;
@@ -198,6 +200,23 @@ export function getDriveClient(): drive_v3.Drive {
     scopes: ["https://www.googleapis.com/auth/drive"],
   });
   return google.drive({ version: "v3", auth });
+}
+
+export function getDriveAuthMode(): DriveAuthMode {
+  if (
+    process.env.GOOGLE_CLIENT_ID &&
+    process.env.GOOGLE_CLIENT_SECRET &&
+    process.env.GOOGLE_REFRESH_TOKEN
+  ) {
+    return "oauth2";
+  }
+  if (
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON ||
+    (process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY)
+  ) {
+    return "service_account";
+  }
+  return "not_configured";
 }
 
 async function createDriveFile(
