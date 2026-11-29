@@ -52,3 +52,21 @@ export interface DriveOutputLinks {
   gdocsUrl: string | null;
   pdfUrl: string | null;
 }
+
+export type ConversionOutputMode = "separate" | "merged";
+
+export interface ConversionDocumentResult {
+  sourceFilename: string;
+  title: string;
+  links: DriveOutputLinks;
+  totalPg: number;
+  totalEssay: number;
+  warning?: string;
+  directDocx?: { filename: string; base64: string };
+  error?: string;
+}
+
+export interface ConversionBatchResult {
+  outputMode: ConversionOutputMode;
+  results: ConversionDocumentResult[];
+}

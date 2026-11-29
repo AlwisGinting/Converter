@@ -13,19 +13,23 @@ Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan 
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
-const allowedDiscoveredModels = new Set([
-  "gemini-3.8-flash",
-  "gemini-3.5-flash",
-  "gemini-3.0-flash",
-  "gemini-2.5-flash",
-]);
-const fallbackModels = ["gemini-3.5-flash-lite", "gemini-3.0-flash"];
 const pageBatchSize = 4;
 const maxConcurrentBatches = 3;
 const maxPdfPages = 24;
 const requestTimeoutMs = 20_000;
 const discoveryTimeoutMs = 5_000;
 const totalExtractionBudgetMs = 45_000;
+const modelListCacheTtlMs = 10 * 60 * 1000;
+
+let modelListCache: {
+  apiKey: string;
+  models: string[];
+  expiresAt: number;
+} | null = null;
+let modelListRequest: {
+  apiKey: string;
+  promise: Promise<string[]>;
+} | null = null;
 
 const responseSchema = {
   type: Type.OBJECT,
@@ -82,10 +86,9 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
       `PDF memiliki ${pageCount} halaman. Demi menjaga proses tetap selesai, unggah maksimal 24 halaman per file.`,
     );
   }
-  const discoverModel = createModelDiscovery(apiKey, deadline);
   if (sourcePdf.getPageCount() <= pageBatchSize) {
     return ensureQuestionsDetected(
-      await extractExamChunk(pdf, ai, deadline, discoverModel),
+      await extractExamChunk(pdf, ai, deadline, apiKey),
     );
   }
 
@@ -99,7 +102,7 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
         const index = nextChunkIndex;
         nextChunkIndex += 1;
         if (index >= chunks.length) return;
-        exams[index] = await extractExamChunk(chunks[index], ai, deadline, discoverModel);
+        exams[index] = await extractExamChunk(chunks[index], ai, deadline, apiKey);
       }
     },
   );
@@ -139,9 +142,9 @@ async function extractExamChunk(
   pdf: Buffer,
   ai: GoogleGenAI,
   deadline: number,
-  discoverModel: () => Promise<string | undefined>,
+  apiKey: string,
 ): Promise<ParsedExam> {
-  return generateWithFallback(ai, pdf, deadline, discoverModel);
+  return generateWithFallback(ai, pdf, deadline, apiKey);
 }
 
 async function splitPdfIntoChunks(sourcePdf: PDFDocument): Promise<Buffer[]> {
@@ -336,28 +339,47 @@ function parseExamResponse(text: string): ParsedExam {
   return addQuestionDefaults(parsed);
 }
 
-function createModelDiscovery(
+async function getAvailableModelNames(
+  ai: GoogleGenAI,
   apiKey: string,
   deadline: number,
-): () => Promise<string | undefined> {
-  let discovery: Promise<string | undefined> | undefined;
-  return () => {
-    if (!discovery) discovery = discoverAvailableFlashModel(apiKey, deadline);
-    return discovery;
-  };
+  forceRefresh = false,
+): Promise<string[]> {
+  if (
+    !forceRefresh &&
+    modelListCache?.apiKey === apiKey &&
+    modelListCache.expiresAt > Date.now()
+  ) {
+    return modelListCache.models;
+  }
+  if (modelListRequest?.apiKey === apiKey) return modelListRequest.promise;
+
+  const promise = discoverAvailableModels(ai, deadline);
+  modelListRequest = { apiKey, promise };
+  try {
+    const models = await promise;
+    modelListCache = {
+      apiKey,
+      models,
+      expiresAt: Date.now() + modelListCacheTtlMs,
+    };
+    return models;
+  } finally {
+    if (modelListRequest?.promise === promise) modelListRequest = null;
+  }
 }
 
-async function discoverAvailableFlashModel(
-  apiKey: string,
+async function discoverAvailableModels(
+  ai: GoogleGenAI,
   deadline: number,
-): Promise<string | undefined> {
+): Promise<string[]> {
   const timeout = Math.min(discoveryTimeoutMs, deadline - Date.now());
-  if (timeout <= 0) return undefined;
+  if (timeout <= 0) return [];
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);
   try {
-    const pager = await new GoogleGenAI({ apiKey }).models.list({
+    const pager = await ai.models.list({
       config: {
         pageSize: 100,
         httpOptions: { timeout, retryOptions: { attempts: 1 } },
@@ -370,23 +392,53 @@ async function discoverAvailableFlashModel(
       if (availableModels.length >= 100) break;
     }
 
-    const selected = availableModels
-      .filter(isEligibleFlashModel)
-      .sort(compareModelRecency)[0];
-    return selected?.name?.replace(/^models\//, "");
+    const eligibleModels = availableModels.filter(isEligibleModel);
+    const flashModels = eligibleModels
+      .filter((model) => model.name?.toLowerCase().includes("flash"))
+      .sort(compareFlashPriority)
+      .map(normalizeModelName);
+    const proModels = eligibleModels
+      .filter(
+        (model) =>
+          model.name?.toLowerCase().includes("pro") &&
+          !/(preview|exp)/i.test(model.name),
+      )
+      .sort(compareModelRecency)
+      .map(normalizeModelName);
+    return [...new Set([...flashModels, ...proModels])];
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
-function isEligibleFlashModel(model: Model): boolean {
+function isEligibleModel(model: Model): boolean {
   const name = model.name?.replace(/^models\//, "").toLowerCase() ?? "";
   const supportedActions = model.supportedActions ?? [];
   return (
-    allowedDiscoveredModels.has(name) &&
-    !/(audio|live|tts|image|vision|embedding|thinking|robotics)/i.test(name) &&
+    name.includes("gemini") &&
+    (name.includes("flash") || name.includes("pro")) &&
+    !/(audio|live|tts|image|vision|embedding|robotics|exp)/i.test(name) &&
     supportedActions.some((action) => action.toLowerCase() === "generatecontent")
   );
+}
+
+function normalizeModelName(model: Model): string {
+  return model.name?.replace(/^models\//, "") ?? "";
+}
+
+function compareFlashPriority(first: Model, second: Model): number {
+  const firstName = normalizeModelName(first).toLowerCase();
+  const secondName = normalizeModelName(second).toLowerCase();
+  const priorityDifference = getFlashPriority(firstName) - getFlashPriority(secondName);
+  return priorityDifference || compareModelRecency(first, second);
+}
+
+function getFlashPriority(name: string): number {
+  if (/^gemini-3(?:\.|-)/.test(name)) return 0;
+  if (/^gemini-2\.5-flash(?:-\d{3})?$/.test(name)) return 1;
+  if (name === "gemini-flash-latest") return 2;
+  if (/^gemini-2\.0-flash(?:-\d{3})?$/.test(name)) return 3;
+  return 4;
 }
 
 function compareModelRecency(first: Model, second: Model): number {
@@ -406,7 +458,7 @@ function compareModelRecency(first: Model, second: Model): number {
 }
 
 function getModelVersion(model: Model): number[] {
-  const match = model.name?.match(/gemini-(\d+(?:\.\d+)+)/i);
+  const match = model.name?.match(/gemini-(\d+(?:\.\d+)*)/i);
   return match ? match[1].split(".").map(Number) : [];
 }
 
@@ -421,47 +473,59 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   pdf: Buffer,
   deadline: number,
-  discoverModel: () => Promise<string | undefined>,
+  apiKey: string,
 ): Promise<ParsedExam> {
-  const primaryModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-  const models = [...new Set([primaryModel, ...fallbackModels])];
+  const primaryModel = process.env.GEMINI_MODEL?.trim();
   const attemptedModels: string[] = [];
   const encodedPdf = pdf.toString("base64");
   let lastError: unknown = new Error("No Gemini model request completed.");
-  let allStaticModelsNotFound = true;
-
-  for (const model of models) {
-    if (Date.now() >= deadline) break;
+  let sawModelNotFound = false;
+  const attemptModel = async (model: string): Promise<ParsedExam | undefined> => {
+    if (Date.now() >= deadline) return undefined;
     attemptedModels.push(model);
     try {
       return await requestAndParseModel(ai, model, encodedPdf, deadline);
     } catch (error) {
       lastError = error;
-      if (error instanceof GeminiOutputError) {
-        allStaticModelsNotFound = false;
-        continue;
-      }
-      const status = getGeminiStatus(error);
-      if (status !== 404 || !isRetryableGeminiError(error)) {
-        allStaticModelsNotFound = false;
-      }
-      if (!isRetryableGeminiError(error)) throw error;
+      if (getGeminiStatus(error) === 404) sawModelNotFound = true;
+      if (error instanceof GeminiOutputError || isRetryableGeminiError(error)) return undefined;
+      throw error;
     }
+  };
+
+  if (primaryModel) {
+    const result = await attemptModel(primaryModel);
+    if (result) return result;
   }
 
-  if (
-    allStaticModelsNotFound &&
-    attemptedModels.length === models.length &&
-    Date.now() < deadline
-  ) {
+  let availableModels: string[] = [];
+  let modelListLoaded = false;
+  try {
+    availableModels = await getAvailableModelNames(ai, apiKey, deadline);
+    modelListLoaded = true;
+  } catch (error) {
+    lastError = error;
+  }
+  const models = availableModels.filter((model) => model !== primaryModel);
+  if (models.length === 0 && attemptedModels.length === 0 && modelListLoaded) {
+    lastError = new Error(
+      "Tidak ditemukan model Gemini yang mendukung generateContent untuk API key ini.",
+    );
+  }
+
+  for (const model of models) {
+    const result = await attemptModel(model);
+    if (result) return result;
+  }
+
+  if (sawModelNotFound && Date.now() < deadline) {
+    if (modelListCache?.apiKey === apiKey) modelListCache = null;
     try {
-      const discoveredModel = await discoverModel();
-      if (discoveredModel && !attemptedModels.includes(discoveredModel)) {
-        attemptedModels.push(discoveredModel);
-        return await requestAndParseModel(ai, discoveredModel, encodedPdf, deadline);
-      }
-      if (!discoveredModel) {
-        lastError = new Error("Tidak ditemukan model Gemini Flash yang mendukung generateContent.");
+      const refreshedModels = await getAvailableModelNames(ai, apiKey, deadline, true);
+      for (const model of refreshedModels) {
+        if (attemptedModels.includes(model)) continue;
+        const result = await attemptModel(model);
+        if (result) return result;
       }
     } catch (error) {
       lastError = error;

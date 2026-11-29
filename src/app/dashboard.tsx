@@ -12,9 +12,11 @@ import {
   FlaskConical,
   LoaderCircle,
   LogOut,
+  Plus,
   RefreshCw,
   Sparkles,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import {
   FormEvent,
@@ -24,22 +26,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ConversionHistory, DriveOutputLinks } from "@/lib/types";
+import type {
+  ConversionBatchResult,
+  ConversionDocumentResult,
+  ConversionHistory,
+  ConversionOutputMode,
+} from "@/lib/types";
 import { createClient } from "@/lib/supabase/client";
-
-type ConversionResult = {
-  title: string;
-  links: DriveOutputLinks;
-  totalPg: number;
-  totalEssay: number;
-  warning?: string;
-  directDocx?: { filename: string; base64: string };
-};
 
 type StepMessage = { type: "progress"; step: number; label: string };
 type StreamMessage =
   | StepMessage
-  | { type: "complete"; result: ConversionResult }
+  | { type: "complete"; result: ConversionBatchResult }
   | { type: "error"; message: string };
 
 const steps = [
@@ -54,7 +52,8 @@ export default function Dashboard({
 }: {
   initialHistories: ConversionHistory[];
 }) {
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [outputMode, setOutputMode] = useState<ConversionOutputMode>("separate");
   const [isDragging, setIsDragging] = useState(false);
   const [title, setTitle] = useState("");
   const [columns, setColumns] = useState<"1" | "2">("1");
@@ -66,7 +65,7 @@ export default function Dashboard({
   const [activeStep, setActiveStep] = useState(-1);
   const [activeLabel, setActiveLabel] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
-  const [result, setResult] = useState<ConversionResult | null>(null);
+  const [results, setResults] = useState<ConversionDocumentResult[]>([]);
   const [histories, setHistories] = useState(initialHistories);
   const [historyError, setHistoryError] = useState("");
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
@@ -123,22 +122,35 @@ export default function Dashboard({
     void loadHistories();
   }, [loadHistories]);
 
-  const chooseFile = (candidate?: File) => {
-    if (!candidate) return;
-    if (candidate.type !== "application/pdf" && !candidate.name.toLowerCase().endsWith(".pdf")) {
-      setErrorMessage("Pilih file dengan format PDF.");
-      return;
+  const addFiles = (candidates: FileList | File[]) => {
+    const selected = Array.from(candidates);
+    if (selected.length === 0) return;
+    const validFiles = selected.filter(
+      (candidate) =>
+        candidate.type === "application/pdf" || candidate.name.toLowerCase().endsWith(".pdf"),
+    );
+    const invalidFiles = selected.filter((candidate) => !validFiles.includes(candidate));
+    setFiles((current) => [...current, ...validFiles]);
+    if (invalidFiles.length > 0) {
+      setErrorMessage(`File bukan PDF: ${invalidFiles.map((item) => item.name).join(", ")}`);
+    } else {
+      setErrorMessage("");
     }
-    setFile(candidate);
+    setResults([]);
+    setStatus("idle");
+  };
+
+  const removeFile = (indexToRemove: number) => {
+    setFiles((current) => current.filter((_, index) => index !== indexToRemove));
     setErrorMessage("");
-    setResult(null);
+    setResults([]);
     setStatus("idle");
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!file) {
-      setErrorMessage("Pilih PDF soal terlebih dahulu.");
+    if (files.length === 0) {
+      setErrorMessage("Pilih setidaknya satu PDF soal terlebih dahulu.");
       return;
     }
     if (!exportDocx && !exportGoogleDocs && !exportPdf) {
@@ -150,10 +162,11 @@ export default function Dashboard({
     setActiveStep(0);
     setActiveLabel(steps[0]);
     setErrorMessage("");
-    setResult(null);
+    setResults([]);
 
     const formData = new FormData();
-    formData.append("file", file);
+    files.forEach((file) => formData.append("files", file));
+    formData.append("outputMode", files.length > 1 ? outputMode : "separate");
     formData.append("title", title);
     formData.append("columns", columns);
     formData.append("paperSize", paperSize);
@@ -183,8 +196,12 @@ export default function Dashboard({
         } else if (message.type === "error") {
           throw new Error(message.message);
         } else {
-          setResult(message.result);
-          setStatus("success");
+          setResults(message.result.results);
+          const allFailed = message.result.results.every((item) => item.error);
+          setStatus(allFailed ? "error" : "success");
+          if (allFailed) {
+            setErrorMessage("Tidak ada file yang berhasil dikonversi. Periksa pesan pada setiap file.");
+          }
           completed = true;
           void loadHistories();
         }
@@ -303,8 +320,12 @@ export default function Dashboard({
                 ref={inputRef}
                 type="file"
                 accept="application/pdf,.pdf"
+                multiple
                 className="sr-only"
-                onChange={(event) => chooseFile(event.target.files?.[0])}
+                onChange={(event) => {
+                  if (event.target.files) addFiles(event.target.files);
+                  event.target.value = "";
+                }}
               />
               <button
                 type="button"
@@ -317,24 +338,23 @@ export default function Dashboard({
                 onDrop={(event) => {
                   event.preventDefault();
                   setIsDragging(false);
-                  chooseFile(event.dataTransfer.files[0]);
+                  addFiles(event.dataTransfer.files);
                 }}
                 className={`flex min-h-44 w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 text-center transition ${
                   isDragging
                     ? "border-teal bg-teal/5"
-                    : file
+                    : files.length > 0
                       ? "border-teal/35 bg-teal/[0.03]"
                       : "border-slate-200 bg-slate-50/70 hover:border-teal/45 hover:bg-teal/[0.02]"
                 }`}
               >
-                {file ? (
+                {files.length > 0 ? (
                   <>
                     <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/10 text-teal">
                       <FileText size={23} />
                     </span>
-                    <span className="max-w-full truncate text-sm font-semibold">{file.name}</span>
-                    <span className="mt-1 text-xs text-muted">
-                      {(file.size / (1024 * 1024)).toFixed(2)} MB · Klik untuk mengganti file
+                    <span className="text-sm font-semibold">
+                      {files.length} PDF dipilih · klik untuk menambah file
                     </span>
                   </>
                 ) : (
@@ -347,7 +367,68 @@ export default function Dashboard({
                   </>
                 )}
               </button>
+              {files.length > 0 && (
+                <ul className="mt-4 space-y-2">
+                  {files.map((file, index) => (
+                    <li
+                      key={`${file.name}-${file.lastModified}-${file.size}-${index}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 px-3 py-2.5"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FileText className="shrink-0 text-teal" size={16} />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-semibold">{file.name}</span>
+                          <span className="block text-[11px] text-muted">
+                            {(file.size / (1024 * 1024)).toFixed(2)} MB
+                          </span>
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeFile(index)}
+                        aria-label={`Hapus ${file.name}`}
+                        className="rounded-lg p-2 text-muted transition hover:bg-rose-50 hover:text-rose-700"
+                      >
+                        <X size={15} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                onClick={() => inputRef.current?.click()}
+                className="mt-3 inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-muted transition hover:border-teal/35 hover:text-teal"
+              >
+                <Plus size={14} />
+                Tambah file PDF
+              </button>
             </section>
+
+            {files.length > 1 && (
+              <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
+                <fieldset>
+                  <legend className="text-sm font-semibold">Mode keluaran</legend>
+                  <p className="mt-1 text-xs leading-5 text-muted">
+                    Pilih apakah setiap PDF dibuat sendiri atau digabung menjadi satu dokumen.
+                  </p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <ChoiceButton
+                      selected={outputMode === "separate"}
+                      onClick={() => setOutputMode("separate")}
+                    >
+                      Hasil terpisah per file
+                    </ChoiceButton>
+                    <ChoiceButton
+                      selected={outputMode === "merged"}
+                      onClick={() => setOutputMode("merged")}
+                    >
+                      Gabungkan dalam satu file
+                    </ChoiceButton>
+                  </div>
+                </fieldset>
+              </section>
+            )}
 
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
               <div className="mb-5">
@@ -517,7 +598,12 @@ export default function Dashboard({
               )}
             </section>
 
-            {result && <ResultCard result={result} />}
+            {results.map((item, index) => (
+              <ResultCard
+                key={`${item.sourceFilename}-${index}`}
+                result={item}
+              />
+            ))}
 
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
               <div className="flex items-start justify-between">
@@ -620,49 +706,72 @@ function OutputCheckbox({
   );
 }
 
-function ResultCard({ result }: { result: ConversionResult }) {
+function ResultCard({ result }: { result: ConversionDocumentResult }) {
   return (
-    <section className="rounded-3xl border border-teal/15 bg-white p-5 shadow-card sm:p-6">
+    <section
+      className={`rounded-3xl border bg-white p-5 shadow-card sm:p-6 ${
+        result.error ? "border-rose-200" : "border-teal/15"
+      }`}
+    >
       <div className="mb-4 flex items-start gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal/10 text-teal">
-          <CheckCircle2 size={21} />
+        <span
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+            result.error ? "bg-rose-50 text-rose-700" : "bg-teal/10 text-teal"
+          }`}
+        >
+          {result.error ? <TriangleAlert size={20} /> : <CheckCircle2 size={21} />}
         </span>
         <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wide text-teal">Berhasil</p>
+          <p
+            className={`text-xs font-semibold uppercase tracking-wide ${
+              result.error ? "text-rose-700" : "text-teal"
+            }`}
+          >
+            {result.error ? "Gagal" : "Berhasil"}
+          </p>
           <h2 className="mt-0.5 break-words text-base font-bold">{result.title}</h2>
+          <p className="mt-1 break-words text-xs text-muted">{result.sourceFilename}</p>
         </div>
       </div>
-      <p className="mb-4 text-xs text-muted">
-        {result.totalPg} pilihan ganda · {result.totalEssay} esai
-      </p>
-      {result.warning && (
-        <p
-          role="status"
-          className="mb-4 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800"
-        >
-          <TriangleAlert className="mt-0.5 shrink-0" size={15} />
-          {result.warning}
+      {result.error ? (
+        <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2.5 text-xs leading-5 text-rose-800">
+          {result.error}
         </p>
+      ) : (
+        <>
+          <p className="mb-4 text-xs text-muted">
+            {result.totalPg} pilihan ganda · {result.totalEssay} esai
+          </p>
+          {result.warning && (
+            <p
+              role="status"
+              className="mb-4 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800"
+            >
+              <TriangleAlert className="mt-0.5 shrink-0" size={15} />
+              {result.warning}
+            </p>
+          )}
+          <div className="space-y-2">
+            {result.links.gdocsUrl && (
+              <ResultLink href={result.links.gdocsUrl} label="Buka Google Docs" />
+            )}
+            {result.links.docxUrl && (
+              <ResultLink href={result.links.docxUrl} label="Buka / unduh DOCX" />
+            )}
+            {result.links.pdfUrl && <ResultLink href={result.links.pdfUrl} label="Buka PDF" />}
+            {result.directDocx && (
+              <a
+                href={`data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.directDocx.base64}`}
+                download={result.directDocx.filename}
+                className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/[0.03] px-3 py-2.5 text-sm font-semibold text-teal transition hover:bg-teal/10"
+              >
+                Unduh DOCX langsung
+                <ArrowDownToLine size={15} />
+              </a>
+            )}
+          </div>
+        </>
       )}
-      <div className="space-y-2">
-        {result.links.gdocsUrl && (
-          <ResultLink href={result.links.gdocsUrl} label="Buka Google Docs" />
-        )}
-        {result.links.docxUrl && (
-          <ResultLink href={result.links.docxUrl} label="Buka / unduh DOCX" />
-        )}
-        {result.links.pdfUrl && <ResultLink href={result.links.pdfUrl} label="Buka PDF" />}
-        {result.directDocx && (
-          <a
-            href={`data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.directDocx.base64}`}
-            download={result.directDocx.filename}
-            className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/[0.03] px-3 py-2.5 text-sm font-semibold text-teal transition hover:bg-teal/10"
-          >
-            Unduh DOCX langsung
-            <ArrowDownToLine size={15} />
-          </a>
-        )}
-      </div>
     </section>
   );
 }
