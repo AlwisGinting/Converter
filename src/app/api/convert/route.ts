@@ -3,10 +3,11 @@ import { buildExamDocx } from "@/lib/docx-builder";
 import { extractExamFromPdf } from "@/lib/gemini-parser";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
-import type { DriveOutputOptions, ParsedExam } from "@/lib/types";
+import type { DriveOutputLinks, DriveOutputOptions, ParsedExam } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+export const dynamic = "force-dynamic";
 
 type ProgressMessage =
   | { type: "progress"; step: number; label: string }
@@ -17,6 +18,8 @@ type ProgressMessage =
         links: { docxUrl: string | null; gdocsUrl: string | null; pdfUrl: string | null };
         totalPg: number;
         totalEssay: number;
+        warning?: string;
+        directDocx?: { filename: string; base64: string };
       };
     }
   | { type: "error"; message: string };
@@ -92,19 +95,40 @@ export async function POST(request: Request): Promise<Response> {
           const fileBaseName = safeBaseName || "NusaDoc Exam";
 
           send({ type: "progress", step: 3, label: "Menyimpan dokumen ke Google Drive" });
-          const links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
-          await insertConversionHistory({
-            original_filename: file.name,
-            document_title: built.title,
-            columns_layout: columns,
-            paper_size: paperSize,
-            docx_url: links.docxUrl,
-            gdocs_url: links.gdocsUrl,
-            pdf_url: links.pdfUrl,
-            total_pg: extracted.pilihan_ganda.length,
-            total_essay: extracted.essay.length,
-            status: "success",
-          });
+          const warnings: string[] = [];
+          let links: DriveOutputLinks = { docxUrl: null, gdocsUrl: null, pdfUrl: null };
+          let driveFailed = false;
+          try {
+            links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
+          } catch (error) {
+            driveFailed = true;
+            warnings.push(
+              `Google Drive gagal menyimpan file: ${
+                error instanceof Error ? error.message : "kesalahan tidak diketahui"
+              }`,
+            );
+          }
+
+          try {
+            await insertConversionHistory({
+              original_filename: file.name,
+              document_title: built.title,
+              columns_layout: columns,
+              paper_size: paperSize,
+              docx_url: links.docxUrl,
+              gdocs_url: links.gdocsUrl,
+              pdf_url: links.pdfUrl,
+              total_pg: extracted.pilihan_ganda.length,
+              total_essay: extracted.essay.length,
+              status: driveFailed ? "drive_failed" : "success",
+            });
+          } catch (error) {
+            warnings.push(
+              `Riwayat Supabase tidak tersimpan: ${
+                error instanceof Error ? error.message : "kesalahan tidak diketahui"
+              }`,
+            );
+          }
 
           send({
             type: "complete",
@@ -113,6 +137,15 @@ export async function POST(request: Request): Promise<Response> {
               links,
               totalPg: extracted.pilihan_ganda.length,
               totalEssay: extracted.essay.length,
+              ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+              ...(driveFailed
+                ? {
+                    directDocx: {
+                      filename: `${fileBaseName}.docx`,
+                      base64: built.buffer.toString("base64"),
+                    },
+                  }
+                : {}),
             },
           });
         } catch (error) {

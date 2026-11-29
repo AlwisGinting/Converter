@@ -1,6 +1,8 @@
 export interface MultipleChoiceQuestion {
   nomor: number;
   pertanyaan: string;
+  passage?: string;
+  options?: string[];
   opsi_a: string;
   opsi_b: string;
   opsi_c: string;
@@ -12,6 +14,8 @@ export interface MultipleChoiceQuestion {
 export interface EssayQuestion {
   nomor: number;
   pertanyaan: string;
+  passage?: string;
+  options?: string[];
   catatan_gambar?: string;
 }
 

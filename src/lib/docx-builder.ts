@@ -34,28 +34,101 @@ export async function buildExamDocx(
     throw error;
   }
 
-  const title = options.title?.trim() || exam.judul_dokumen.trim() || "Soal Ujian";
+  const safeExam = sanitizeExamText(exam);
+  const title = sanitizeXmlText(
+    options.title?.trim() || safeExam.judul_dokumen.trim() || "Soal Ujian",
+  );
   const zip = new PizZip(templateBuffer);
-  const document = new Docxtemplater(zip, {
-    paragraphLoop: true,
-    linebreaks: true,
-  });
+  let document: Docxtemplater;
+  try {
+    document = new Docxtemplater(zip, {
+      paragraphLoop: true,
+      linebreaks: true,
+      nullGetter: () => "",
+    });
 
-  document.render({
-    documentTitle: title,
-    subject: exam.mata_pelajaran,
-    conversionDate: new Intl.DateTimeFormat("id-ID", {
-      dateStyle: "long",
-    }).format(new Date()),
-    questionsXml: buildMultipleChoiceXml(exam),
-    essayXml: buildEssayXml(exam),
-  });
+    document.render({
+      documentTitle: title,
+      subject: safeExam.mata_pelajaran,
+      conversionDate: new Intl.DateTimeFormat("id-ID", {
+        dateStyle: "long",
+      }).format(new Date()),
+      questionsXml: buildMultipleChoiceXml(safeExam),
+      essayXml: buildEssayXml(safeExam),
+    });
+  } catch (error) {
+    const details = getDocxtemplaterErrorDetails(error);
+    if (details.length > 0) {
+      throw new Error(`DOCX template rendering failed: ${details.join("; ")}`);
+    }
+    throw error;
+  }
 
   const output = document.getZip().generate({
     type: "nodebuffer",
     compression: "DEFLATE",
   });
   return { buffer: output, title };
+}
+
+function sanitizeExamText(exam: ParsedExam): ParsedExam {
+  return {
+    ...exam,
+    judul_dokumen: sanitizeXmlText(exam.judul_dokumen),
+    mata_pelajaran: sanitizeXmlText(exam.mata_pelajaran),
+    pilihan_ganda: exam.pilihan_ganda.map((question) => ({
+      ...question,
+      pertanyaan: sanitizeXmlText(question.pertanyaan),
+      passage: sanitizeXmlText(question.passage ?? ""),
+      options: (question.options ?? []).map(sanitizeXmlText),
+      opsi_a: sanitizeXmlText(question.opsi_a),
+      opsi_b: sanitizeXmlText(question.opsi_b),
+      opsi_c: sanitizeXmlText(question.opsi_c),
+      opsi_d: sanitizeXmlText(question.opsi_d),
+      opsi_e: question.opsi_e ? sanitizeXmlText(question.opsi_e) : undefined,
+      catatan_gambar: question.catatan_gambar
+        ? sanitizeXmlText(question.catatan_gambar)
+        : undefined,
+    })),
+    essay: exam.essay.map((question) => ({
+      ...question,
+      pertanyaan: sanitizeXmlText(question.pertanyaan),
+      passage: sanitizeXmlText(question.passage ?? ""),
+      options: (question.options ?? []).map(sanitizeXmlText),
+      catatan_gambar: question.catatan_gambar
+        ? sanitizeXmlText(question.catatan_gambar)
+        : undefined,
+    })),
+  };
+}
+
+function sanitizeXmlText(value: string): string {
+  return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+}
+
+function getDocxtemplaterErrorDetails(error: unknown): string[] {
+  if (!error || typeof error !== "object" || !("properties" in error)) return [];
+  const properties = error.properties;
+  if (!properties || typeof properties !== "object" || !("errors" in properties)) {
+    return [];
+  }
+  const errors = properties.errors;
+  if (!Array.isArray(errors)) return [];
+
+  return errors.map((detail) => {
+    if (detail instanceof Error) return detail.message;
+    if (!detail || typeof detail !== "object") return String(detail);
+
+    const item = detail as Record<string, unknown>;
+    const itemProperties =
+      item.properties && typeof item.properties === "object"
+        ? (item.properties as Record<string, unknown>)
+        : {};
+    const code = typeof itemProperties.id === "string" ? itemProperties.id : "";
+    const tag = typeof itemProperties.xtag === "string" ? itemProperties.xtag : "";
+    const message = typeof item.message === "string" ? item.message : "Unknown template error";
+    return [code, tag ? `tag "${tag}"` : "", message].filter(Boolean).join(": ");
+  });
 }
 
 function buildMultipleChoiceXml(exam: ParsedExam): string {

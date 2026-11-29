@@ -32,6 +32,8 @@ type ConversionResult = {
   links: DriveOutputLinks;
   totalPg: number;
   totalEssay: number;
+  warning?: string;
+  directDocx?: { filename: string; base64: string };
 };
 
 type StepMessage = { type: "progress"; step: number; label: string };
@@ -633,6 +635,15 @@ function ResultCard({ result }: { result: ConversionResult }) {
       <p className="mb-4 text-xs text-muted">
         {result.totalPg} pilihan ganda · {result.totalEssay} esai
       </p>
+      {result.warning && (
+        <p
+          role="status"
+          className="mb-4 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800"
+        >
+          <TriangleAlert className="mt-0.5 shrink-0" size={15} />
+          {result.warning}
+        </p>
+      )}
       <div className="space-y-2">
         {result.links.gdocsUrl && (
           <ResultLink href={result.links.gdocsUrl} label="Buka Google Docs" />
@@ -641,6 +652,16 @@ function ResultCard({ result }: { result: ConversionResult }) {
           <ResultLink href={result.links.docxUrl} label="Buka / unduh DOCX" />
         )}
         {result.links.pdfUrl && <ResultLink href={result.links.pdfUrl} label="Buka PDF" />}
+        {result.directDocx && (
+          <a
+            href={`data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.directDocx.base64}`}
+            download={result.directDocx.filename}
+            className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/[0.03] px-3 py-2.5 text-sm font-semibold text-teal transition hover:bg-teal/10"
+          >
+            Unduh DOCX langsung
+            <ArrowDownToLine size={15} />
+          </a>
+        )}
       </div>
     </section>
   );
