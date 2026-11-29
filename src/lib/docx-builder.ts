@@ -38,21 +38,27 @@ export async function buildExamDocx(
   const title = sanitizeXmlText(
     options.title?.trim() || safeExam.judul_dokumen.trim() || "Soal Ujian",
   );
-  const passageTracker = { previous: "" };
-  const questionsXml = buildMultipleChoiceXml(safeExam, passageTracker);
-  const essayXml = buildEssayXml(safeExam, passageTracker);
   const zip = new PizZip(templateBuffer);
   const documentXmlFile = zip.file("word/document.xml");
   if (!documentXmlFile) {
     throw new Error(`Template ${templateName} does not contain word/document.xml.`);
   }
-  const hasQuestionLoop = /\{#\s*(pilihan_ganda|questions)\s*\}/i.test(
-    documentXmlFile.asText(),
+  const templateDocumentXml = documentXmlFile.asText();
+  const hasQuestionLoop = /\{#\s*(pilihan_ganda|questions)\s*\}/i.test(templateDocumentXml);
+  const normalizedDocumentXml = ensureDrawingNamespaces(
+    templateDocumentXml.replace(/JUDUL FILE/gi, "{documentTitle}"),
   );
-  zip.file(
-    "word/document.xml",
-    documentXmlFile.asText().replace(/JUDUL FILE/gi, "{documentTitle}"),
+  zip.file("word/document.xml", normalizedDocumentXml);
+  const imageDrawings = registerQuestionImages(
+    zip,
+    safeExam,
+    options.columns,
+    normalizedDocumentXml,
   );
+  const passageTracker = { previous: "" };
+  const questionsXml = buildMultipleChoiceXml(safeExam, passageTracker, imageDrawings);
+  const essayXml = buildEssayXml(safeExam, passageTracker, imageDrawings);
+  const answerKeyXml = buildAnswerKeyXml(safeExam.kunci_jawaban ?? []);
 
   let document: Docxtemplater;
   try {
@@ -84,22 +90,30 @@ export async function buildExamDocx(
   }
 
   const outputZip = document.getZip();
-  if (!hasQuestionLoop) {
-    const renderedDocument = outputZip.file("word/document.xml");
-    if (!renderedDocument) {
-      throw new Error(`Rendered template ${templateName} does not contain word/document.xml.`);
-    }
-    const questionContent = [
+  const renderedDocument = outputZip.file("word/document.xml");
+  if (!renderedDocument) {
+    throw new Error(`Rendered template ${templateName} does not contain word/document.xml.`);
+  }
+  const additionalContent = [
+    ...(!hasQuestionLoop
+      ? [
       ...(safeExam.pilihan_ganda.length > 0
         ? [sectionHeading("PILIHAN GANDA"), questionsXml]
         : []),
       ...(safeExam.essay.length > 0
         ? [sectionHeading("ESSAY"), essayXml]
         : []),
-    ].join("");
+        ]
+      : []),
+    ...(safeExam.kunci_jawaban?.length ? [answerKeyXml] : []),
+  ].join("");
+  if (additionalContent) {
     outputZip.file(
       "word/document.xml",
-      insertBeforeFinalSectionProperties(renderedDocument.asText(), questionContent),
+      insertBeforeFinalSectionProperties(
+        ensureDrawingNamespaces(renderedDocument.asText()),
+        additionalContent,
+      ),
     );
   }
 
@@ -128,6 +142,10 @@ function sanitizeExamText(exam: ParsedExam): ParsedExam {
       catatan_gambar: question.catatan_gambar
         ? sanitizeXmlText(question.catatan_gambar)
         : undefined,
+      pernyataan_bs: (question.pernyataan_bs ?? []).map((statement) => ({
+        ...statement,
+        teks: sanitizeXmlText(statement.teks),
+      })),
     })),
     essay: exam.essay.map((question) => ({
       ...question,
@@ -137,6 +155,15 @@ function sanitizeExamText(exam: ParsedExam): ParsedExam {
       catatan_gambar: question.catatan_gambar
         ? sanitizeXmlText(question.catatan_gambar)
         : undefined,
+      pernyataan_bs: (question.pernyataan_bs ?? []).map((statement) => ({
+        ...statement,
+        teks: sanitizeXmlText(statement.teks),
+      })),
+    })),
+    kunci_jawaban: (exam.kunci_jawaban ?? []).map((answer) => ({
+      ...answer,
+      jawaban: sanitizeXmlText(answer.jawaban),
+      pembahasan: answer.pembahasan ? sanitizeXmlText(answer.pembahasan) : undefined,
     })),
   };
 }
@@ -184,16 +211,25 @@ interface ParagraphOptions {
   keepNext?: boolean;
 }
 
+type ExamQuestion = ParsedExam["pilihan_ganda"][number] | ParsedExam["essay"][number];
+type ImageDrawings = ReadonlyMap<ExamQuestion, string>;
+
 const examRunProperties =
   '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Times New Roman" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/>';
 
 function buildMultipleChoiceXml(
   exam: ParsedExam,
   passageTracker: PassageTracker,
+  imageDrawings: ImageDrawings,
 ): string {
   const paragraphs = exam.pilihan_ganda.flatMap((question) => {
     const result = passageParagraphs(question.passage ?? "", passageTracker);
+    const drawing = imageDrawings.get(question);
+    if (drawing) result.push(imageParagraph(drawing));
     result.push(questionParagraph(question.nomor, question.pertanyaan));
+    if (question.pernyataan_bs?.length) {
+      result.push(trueFalseTable(question.pernyataan_bs));
+    }
     const availableChoices: [string, string][] = [
       ["A", question.opsi_a],
       ["B", question.opsi_b],
@@ -201,8 +237,14 @@ function buildMultipleChoiceXml(
       ["D", question.opsi_d],
       ...(question.opsi_e ? [["E", question.opsi_e] as [string, string]] : []),
     ];
-    let choices = availableChoices.filter(([, value]) => value.trim().length > 0);
-    if (question.options?.length && choices.length === 0) {
+    let choices = question.pernyataan_bs?.length
+      ? []
+      : availableChoices.filter(([, value]) => value.trim().length > 0);
+    if (
+      !question.pernyataan_bs?.length &&
+      question.options?.length &&
+      choices.length === 0
+    ) {
       choices = question.options.map(
         (value, index) =>
           [String.fromCharCode(65 + index), value] as [string, string],
@@ -236,10 +278,19 @@ function buildMultipleChoiceXml(
     : paragraph(formulaRuns("Tidak ada soal pilihan ganda yang terdeteksi."));
 }
 
-function buildEssayXml(exam: ParsedExam, passageTracker: PassageTracker): string {
+function buildEssayXml(
+  exam: ParsedExam,
+  passageTracker: PassageTracker,
+  imageDrawings: ImageDrawings,
+): string {
   const paragraphs = exam.essay.flatMap((question) => {
     const result = passageParagraphs(question.passage ?? "", passageTracker);
+    const drawing = imageDrawings.get(question);
+    if (drawing) result.push(imageParagraph(drawing));
     result.push(questionParagraph(question.nomor, question.pertanyaan));
+    if (question.pernyataan_bs?.length) {
+      result.push(trueFalseTable(question.pernyataan_bs));
+    }
     if (question.catatan_gambar) {
       result.push(noteParagraph(question.catatan_gambar));
     }
@@ -251,11 +302,197 @@ function buildEssayXml(exam: ParsedExam, passageTracker: PassageTracker): string
     : paragraph(formulaRuns("Tidak ada soal esai yang terdeteksi."));
 }
 
+function imageParagraph(drawingXml: string): string {
+  return `<w:p><w:pPr><w:pStyle w:val="BodyText"/><w:jc w:val="center"/></w:pPr><w:r>${drawingXml}</w:r></w:p>`;
+}
+
+function trueFalseTable(
+  statements: NonNullable<ExamQuestion["pernyataan_bs"]>,
+): string {
+  const borders = ["top", "left", "bottom", "right", "insideH", "insideV"]
+    .map(
+      (side) =>
+        `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`,
+    )
+    .join("");
+  const rows = [
+    tableRow(["No", "Pernyataan", "Benar / Salah"], true),
+    ...statements.map((statement, index) =>
+      tableRow([String(index + 1), statement.teks, ""], false),
+    ),
+  ].join("");
+  return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${borders}</w:tblBorders><w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="700"/><w:gridCol w:w="6200"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>`;
+}
+
+function tableRow(values: [string, string, string], header: boolean): string {
+  const widths = [700, 6200, 2000];
+  const cells = values
+    .map((value, index) => {
+      const runs = header
+        ? styledRuns(
+            `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(value)}</w:t></w:r>`,
+          )
+        : formulaRuns(value);
+      return `<w:tc><w:tcPr><w:tcW w:w="${widths[index]}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${index === 0 || index === 2 ? '<w:jc w:val="center"/>' : ""}</w:pPr>${runs}</w:p></w:tc>`;
+    })
+    .join("");
+  return `<w:tr>${cells}</w:tr>`;
+}
+
+function buildAnswerKeyXml(entries: NonNullable<ParsedExam["kunci_jawaban"]>): string {
+  const rows = entries
+    .map((entry) => {
+      const answerPrefix = styledRuns(
+        `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(String(entry.nomor))}. Jawaban: </w:t></w:r>`,
+      );
+      const answer = paragraph(answerPrefix + formulaRuns(entry.jawaban), {
+        before: 120,
+        after: entry.pembahasan ? 40 : 120,
+        left: 360,
+        hanging: 360,
+      });
+      if (!entry.pembahasan?.trim()) return answer;
+      const explanationPrefix = styledRuns(
+        '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Pembahasan: </w:t></w:r>',
+      );
+      return (
+        answer +
+        paragraph(explanationPrefix + formulaRuns(entry.pembahasan), {
+          after: 120,
+          left: 360,
+        })
+      );
+    })
+    .join("");
+  return `<w:p><w:r><w:br w:type="page"/></w:r></w:p>${sectionHeading("KUNCI JAWABAN & PEMBAHASAN")}${rows}`;
+}
+
 function sectionHeading(title: string): string {
   const runs = styledRuns(
     `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(title)}</w:t></w:r>`,
   );
   return paragraph(runs, { before: 240, after: 120, align: "left", keepNext: true });
+}
+
+function ensureDrawingNamespaces(xml: string): string {
+  const root = /<w:document\b[^>]*>/;
+  const match = root.exec(xml);
+  if (!match) throw new Error("Template document.xml has no w:document root element.");
+  const namespaces: Record<string, string> = {
+    wp: "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    a: "http://schemas.openxmlformats.org/drawingml/2006/main",
+    pic: "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    r: "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+  };
+  let opening = match[0];
+  for (const [prefix, uri] of Object.entries(namespaces)) {
+    if (!new RegExp(`\\bxmlns:${prefix}\\s*=`).test(opening)) {
+      opening = opening.slice(0, -1) + ` xmlns:${prefix}="${uri}">`;
+    }
+  }
+  return xml.replace(root, opening);
+}
+
+function registerQuestionImages(
+  zip: PizZip,
+  exam: ParsedExam,
+  columns: "1" | "2",
+  documentXml: string,
+): ImageDrawings {
+  const questions: ExamQuestion[] = [...exam.pilihan_ganda, ...exam.essay];
+  const withCrops = questions.filter(
+    (question): question is ExamQuestion & { gambar_crop: NonNullable<ExamQuestion["gambar_crop"]> } =>
+      Boolean(question.gambar_crop?.buffer.length),
+  );
+  const drawings = new Map<ExamQuestion, string>();
+  if (withCrops.length === 0) return drawings;
+
+  const relationshipsFile = zip.file("word/_rels/document.xml.rels");
+  let relationshipsXml =
+    relationshipsFile?.asText() ??
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+  const relationshipIds = [...relationshipsXml.matchAll(/\bId="rId(\d+)"/g)].map((match) =>
+    Number(match[1]),
+  );
+  let nextRelationshipId = Math.max(0, ...relationshipIds) + 1;
+  let nextDrawingId =
+    Math.max(
+      0,
+      ...[...documentXml.matchAll(/<wp:docPr\b[^>]*\bid="(\d+)"/g)].map((match) =>
+        Number(match[1]),
+      ),
+    ) + 1;
+  const filenameCounts = new Map<string, number>();
+
+  for (const question of withCrops) {
+    const crop = question.gambar_crop;
+    const baseName = `image_q${Math.max(1, Math.trunc(question.nomor))}`;
+    let count = (filenameCounts.get(baseName) ?? 0) + 1;
+    let imageName = `${baseName}${count > 1 ? `_${count}` : ""}.png`;
+    while (zip.file(`word/media/${imageName}`)) {
+      count += 1;
+      imageName = `${baseName}_${count}.png`;
+    }
+    filenameCounts.set(baseName, count);
+    const relationshipId = `rId${nextRelationshipId}`;
+    nextRelationshipId += 1;
+    const target = `media/${imageName}`;
+    zip.file(`word/${target}`, crop.buffer);
+    relationshipsXml = relationshipsXml.replace(
+      "</Relationships>",
+      `<Relationship Id="${relationshipId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${target}"/></Relationships>`,
+    );
+
+    drawings.set(
+      question,
+      createImageDrawingXml(
+        relationshipId,
+        nextDrawingId,
+        imageName,
+        crop.width,
+        crop.height,
+        columns,
+      ),
+    );
+    nextDrawingId += 1;
+  }
+
+  zip.file("word/_rels/document.xml.rels", relationshipsXml);
+  const contentTypesFile = zip.file("[Content_Types].xml");
+  if (!contentTypesFile) {
+    throw new Error("DOCX package is missing [Content_Types].xml.");
+  }
+  let contentTypesXml = contentTypesFile.asText();
+  if (!/\bExtension="png"/i.test(contentTypesXml)) {
+    contentTypesXml = contentTypesXml.replace(
+      "</Types>",
+      '<Default Extension="png" ContentType="image/png"/></Types>',
+    );
+  }
+  zip.file("[Content_Types].xml", contentTypesXml);
+  return drawings;
+}
+
+function createImageDrawingXml(
+  relationshipId: string,
+  drawingId: number,
+  imageName: string,
+  pixelWidth: number,
+  pixelHeight: number,
+  columns: "1" | "2",
+): string {
+  const emuPerPixel = 9525;
+  const maxWidth = (columns === "1" ? 14 : 6.8) * 360_000;
+  const maxHeight = 20 * 360_000;
+  const scale = Math.min(
+    1,
+    maxWidth / (pixelWidth * emuPerPixel),
+    maxHeight / (pixelHeight * emuPerPixel),
+  );
+  const width = Math.max(1, Math.round(pixelWidth * emuPerPixel * scale));
+  const height = Math.max(1, Math.round(pixelHeight * emuPerPixel * scale));
+  const safeName = escapeXml(imageName);
+  return `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${width}" cy="${height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${drawingId}" name="${safeName}" descr="Ilustrasi soal"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${drawingId}" name="${safeName}"/><pic:cNvPicPr><a:picLocks noChangeAspect="1"/></pic:cNvPicPr></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${width}" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
 }
 
 function passageParagraphs(passage: string, tracker: PassageTracker): string[] {

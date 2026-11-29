@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { buildExamDocx } from "@/lib/docx-builder";
 import { extractExamFromPdf, getExamPdfPageCount } from "@/lib/gemini-parser";
+import { cropQuestionImages } from "@/lib/image-cropper";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
 import type {
@@ -155,7 +156,8 @@ export async function POST(request: Request): Promise<Response> {
                   step: 1,
                   label: `Mengekstrak ${index + 1}/${files.length}: ${files[index].name}`,
                 });
-                return extractExamFromPdf(buffer);
+                const exam = await extractExamFromPdf(buffer);
+                return cropExamImages(buffer, exam);
               }),
             );
             const mergedExam = mergeParsedExams(exams, title);
@@ -196,7 +198,10 @@ export async function POST(request: Request): Promise<Response> {
                 try {
                   return {
                     success: true as const,
-                    exam: await extractExamFromPdf(pdfBuffers[index]),
+                    exam: await cropExamImages(
+                      pdfBuffers[index],
+                      await extractExamFromPdf(pdfBuffers[index]),
+                    ),
                   };
                 } catch (error) {
                   return {
@@ -266,6 +271,19 @@ export async function POST(request: Request): Promise<Response> {
       "X-Content-Type-Options": "nosniff",
     },
   });
+}
+
+async function cropExamImages(pdfBuffer: Buffer, exam: ParsedExam): Promise<ParsedExam> {
+  const questions = await cropQuestionImages(pdfBuffer, [
+    ...exam.pilihan_ganda,
+    ...exam.essay,
+  ]);
+  const multipleChoiceCount = exam.pilihan_ganda.length;
+  return {
+    ...exam,
+    pilihan_ganda: questions.slice(0, multipleChoiceCount) as ParsedExam["pilihan_ganda"],
+    essay: questions.slice(multipleChoiceCount) as ParsedExam["essay"],
+  };
 }
 
 async function buildAndSaveExam({
@@ -354,6 +372,28 @@ function mergeParsedExams(exams: ParsedExam[], titleOverride: string): ParsedExa
     titleOverride ||
     exams.find((exam) => exam.judul_dokumen.trim())?.judul_dokumen ||
     "Soal Gabungan";
+  const answerKeys: NonNullable<ParsedExam["kunci_jawaban"]> = [];
+  let multipleChoiceOffset = 0;
+  let essayOffset = 0;
+  for (const exam of exams) {
+    for (const answer of exam.kunci_jawaban ?? []) {
+      const multipleChoiceIndex = exam.pilihan_ganda.findIndex(
+        (question) => question.nomor === answer.nomor,
+      );
+      const essayIndex = exam.essay.findIndex((question) => question.nomor === answer.nomor);
+      answerKeys.push({
+        ...answer,
+        nomor:
+          multipleChoiceIndex >= 0
+            ? multipleChoiceOffset + multipleChoiceIndex + 1
+            : essayIndex >= 0
+              ? multipleChoice.length + essayOffset + essayIndex + 1
+              : answer.nomor,
+      });
+    }
+    multipleChoiceOffset += exam.pilihan_ganda.length;
+    essayOffset += exam.essay.length;
+  }
 
   return {
     judul_dokumen: title,
@@ -366,6 +406,7 @@ function mergeParsedExams(exams: ParsedExam[], titleOverride: string): ParsedExa
       ...question,
       nomor: multipleChoice.length + index + 1,
     })),
+    kunci_jawaban: answerKeys,
   };
 }
 

@@ -10,12 +10,15 @@ import {
   FileCheck2,
   FileText,
   FlaskConical,
+  Eye,
   LoaderCircle,
   LogOut,
   Plus,
   RefreshCw,
+  Save,
   Sparkles,
   TriangleAlert,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -31,6 +34,10 @@ import type {
   ConversionDocumentResult,
   ConversionHistory,
   ConversionOutputMode,
+  PreviewDocumentResult,
+  PreviewEssayQuestion,
+  PreviewMultipleChoiceQuestion,
+  PreviewParsedExam,
 } from "@/lib/types";
 import { createClient } from "@/lib/supabase/client";
 
@@ -66,6 +73,10 @@ export default function Dashboard({
   const [activeLabel, setActiveLabel] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [results, setResults] = useState<ConversionDocumentResult[]>([]);
+  const [previewResults, setPreviewResults] = useState<PreviewDocumentResult[]>([]);
+  const [previewError, setPreviewError] = useState("");
+  const [isPreviewing, setIsPreviewing] = useState(false);
+  const [renderingIndex, setRenderingIndex] = useState<number | null>(null);
   const [histories, setHistories] = useState(initialHistories);
   const [historyError, setHistoryError] = useState("");
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
@@ -137,6 +148,8 @@ export default function Dashboard({
       setErrorMessage("");
     }
     setResults([]);
+    setPreviewResults([]);
+    setPreviewError("");
     setStatus("idle");
   };
 
@@ -144,6 +157,8 @@ export default function Dashboard({
     setFiles((current) => current.filter((_, index) => index !== indexToRemove));
     setErrorMessage("");
     setResults([]);
+    setPreviewResults([]);
+    setPreviewError("");
     setStatus("idle");
   };
 
@@ -225,6 +240,100 @@ export default function Dashboard({
     }
   };
 
+  const onPreview = async () => {
+    if (files.length === 0) {
+      setPreviewError("Pilih setidaknya satu PDF soal terlebih dahulu.");
+      return;
+    }
+
+    setIsPreviewing(true);
+    setPreviewError("");
+    setPreviewResults([]);
+    const formData = new FormData();
+    files.forEach((file) => formData.append("files", file));
+    formData.append("outputMode", files.length > 1 ? outputMode : "separate");
+    formData.append("title", title);
+
+    try {
+      const response = await fetch("/api/preview", { method: "POST", body: formData });
+      const data = (await response.json()) as {
+        results?: PreviewDocumentResult[];
+        error?: string;
+      };
+      if (!response.ok) throw new Error(data.error || "Pratinjau tidak dapat dibuat.");
+      if (!Array.isArray(data.results)) {
+        throw new Error("Server tidak mengembalikan hasil pratinjau yang valid.");
+      }
+      setPreviewResults(data.results);
+    } catch (error) {
+      setPreviewError(
+        error instanceof Error ? error.message : "Terjadi kesalahan saat membuat pratinjau.",
+      );
+    } finally {
+      setIsPreviewing(false);
+    }
+  };
+
+  const updatePreviewExam = (
+    index: number,
+    update: (exam: PreviewParsedExam) => PreviewParsedExam,
+  ) => {
+    setPreviewResults((current) =>
+      current.map((result, resultIndex) =>
+        resultIndex === index && result.exam
+          ? { ...result, exam: update(result.exam) }
+          : result,
+      ),
+    );
+  };
+
+  const savePreviewResult = async (index: number) => {
+    const preview = previewResults[index];
+    if (!preview?.exam) return;
+    if (!exportDocx && !exportGoogleDocs && !exportPdf) {
+      setPreviewError("Pilih setidaknya satu format keluaran.");
+      return;
+    }
+
+    setRenderingIndex(index);
+    setPreviewError("");
+    try {
+      const response = await fetch("/api/render-docx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exam: preview.exam,
+          columns,
+          paperSize,
+          outputFormats: {
+            docx: exportDocx,
+            googleDocs: exportGoogleDocs,
+            pdf: exportPdf,
+          },
+          title: preview.exam.judul_dokumen,
+          sourceFilename: preview.sourceFilename,
+        }),
+      });
+      const data = (await response.json()) as {
+        result?: ConversionDocumentResult;
+        error?: string;
+      };
+      const savedResult = data.result;
+      if (!response.ok || !savedResult) {
+        throw new Error(data.error || "Dokumen tidak dapat dibuat.");
+      }
+      setResults((current) => [savedResult, ...current]);
+      setStatus("success");
+      void loadHistories();
+    } catch (error) {
+      setPreviewError(
+        error instanceof Error ? error.message : "Gagal menyimpan dokumen pratinjau.",
+      );
+    } finally {
+      setRenderingIndex(null);
+    }
+  };
+
   const logout = async () => {
     setIsLoggingOut(true);
     setAuthError("");
@@ -237,6 +346,8 @@ export default function Dashboard({
       setIsLoggingOut(false);
     }
   };
+
+  const isBusy = status === "converting" || isPreviewing || renderingIndex !== null;
 
   return (
     <main className="min-h-screen bg-canvas text-ink">
@@ -517,24 +628,49 @@ export default function Dashboard({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={status === "converting"}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-teal px-5 py-4 text-sm font-bold text-white shadow-lg shadow-teal/15 transition hover:bg-teal/90 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              {status === "converting" ? (
-                <>
-                  <LoaderCircle className="animate-spin" size={18} />
-                  Sedang mengonversi...
-                </>
-              ) : (
-                <>
-                  <Sparkles size={18} />
-                  Konversi soal
-                  <ArrowRight size={17} />
-                </>
-              )}
-            </button>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="flex items-center justify-center gap-2 rounded-2xl bg-teal px-5 py-4 text-sm font-bold text-white shadow-lg shadow-teal/15 transition hover:bg-teal/90 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {status === "converting" ? (
+                  <>
+                    <LoaderCircle className="animate-spin" size={18} />
+                    Sedang mengonversi...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={18} />
+                    Konversi soal
+                    <ArrowRight size={17} />
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void onPreview()}
+                disabled={isBusy}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-teal/30 bg-white px-5 py-4 text-sm font-bold text-teal shadow-sm transition hover:bg-teal/[0.04] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {isPreviewing ? (
+                  <>
+                    <LoaderCircle className="animate-spin" size={18} />
+                    Menyiapkan pratinjau...
+                  </>
+                ) : (
+                  <>
+                    <Eye size={18} />
+                    Pratinjau &amp; Edit Soal
+                  </>
+                )}
+              </button>
+            </div>
+            {previewError && (
+              <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-800">
+                {previewError}
+              </p>
+            )}
           </form>
 
           <aside className="space-y-6">
@@ -642,8 +778,567 @@ export default function Dashboard({
             </section>
           </aside>
         </div>
+        {previewResults.length > 0 && (
+          <PreviewEditor
+            results={previewResults}
+            updateExam={updatePreviewExam}
+            onSave={savePreviewResult}
+            savingIndex={renderingIndex}
+          />
+        )}
       </div>
     </main>
+  );
+}
+
+interface PreviewEditorProps {
+  results: PreviewDocumentResult[];
+  updateExam: (
+    index: number,
+    update: (exam: PreviewParsedExam) => PreviewParsedExam,
+  ) => void;
+  onSave: (index: number) => void;
+  savingIndex: number | null;
+}
+
+function PreviewEditor({
+  results,
+  updateExam,
+  onSave,
+  savingIndex,
+}: PreviewEditorProps) {
+  const editMultipleChoice = (
+    resultIndex: number,
+    questionIndex: number,
+    update: (question: PreviewMultipleChoiceQuestion) => PreviewMultipleChoiceQuestion,
+  ) =>
+    updateExam(resultIndex, (exam) => ({
+      ...exam,
+      pilihan_ganda: exam.pilihan_ganda.map((question, index) =>
+        index === questionIndex ? update(question) : question,
+      ),
+    }));
+  const editEssay = (
+    resultIndex: number,
+    questionIndex: number,
+    update: (question: PreviewEssayQuestion) => PreviewEssayQuestion,
+  ) =>
+    updateExam(resultIndex, (exam) => ({
+      ...exam,
+      essay: exam.essay.map((question, index) =>
+        index === questionIndex ? update(question) : question,
+      ),
+    }));
+
+  return (
+    <section className="mt-8 space-y-5">
+      <div>
+        <h2 className="text-xl font-bold">Pratinjau &amp; edit soal</h2>
+        <p className="mt-1 text-sm text-muted">
+          Periksa hasil ekstraksi dan koreksi sebelum menyimpan dokumen.
+        </p>
+      </div>
+      {results.map((result, resultIndex) => {
+        const exam = result.exam;
+        if (!exam) {
+          return (
+            <article
+              key={`${result.sourceFilename}-${resultIndex}`}
+              className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+            >
+              <h3 className="font-semibold">{result.sourceFilename}</h3>
+              <p className="mt-1">{result.error || "Ekstraksi tidak menghasilkan dokumen."}</p>
+            </article>
+          );
+        }
+
+        return (
+          <article
+            key={`${result.sourceFilename}-${resultIndex}`}
+            className="space-y-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-card sm:p-7"
+          >
+            <header className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold">{result.sourceFilename}</h3>
+                <p className="mt-1 text-xs text-muted">
+                  {exam.pilihan_ganda.length} pilihan ganda · {exam.essay.length} esai
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSave(resultIndex)}
+                disabled={savingIndex !== null}
+                className="inline-flex items-center gap-2 rounded-xl bg-teal px-4 py-2.5 text-sm font-bold text-white transition hover:bg-teal/90 disabled:opacity-60"
+              >
+                {savingIndex === resultIndex ? (
+                  <LoaderCircle className="animate-spin" size={16} />
+                ) : (
+                  <Save size={16} />
+                )}
+                {savingIndex === resultIndex ? "Menyusun DOCX..." : "Simpan & buat DOCX"}
+              </button>
+            </header>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <EditorTextarea
+                label="Judul dokumen"
+                value={exam.judul_dokumen}
+                rows={2}
+                onChange={(value) =>
+                  updateExam(resultIndex, (current) => ({ ...current, judul_dokumen: value }))
+                }
+              />
+              <EditorTextarea
+                label="Mata pelajaran"
+                value={exam.mata_pelajaran}
+                rows={2}
+                onChange={(value) =>
+                  updateExam(resultIndex, (current) => ({ ...current, mata_pelajaran: value }))
+                }
+              />
+            </div>
+
+            <section className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="font-bold">Pilihan ganda</h4>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateExam(resultIndex, (current) => {
+                      const nomor =
+                        Math.max(
+                          0,
+                          ...current.pilihan_ganda.map((question) => question.nomor),
+                          ...current.essay.map((question) => question.nomor),
+                        ) + 1;
+                      return {
+                        ...current,
+                        pilihan_ganda: [
+                          ...current.pilihan_ganda,
+                          {
+                            nomor,
+                            pertanyaan: "",
+                            opsi_a: "",
+                            opsi_b: "",
+                            opsi_c: "",
+                            opsi_d: "",
+                            opsi_e: "",
+                          },
+                        ],
+                      };
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal/25 px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
+                >
+                  <Plus size={14} />
+                  Tambah soal PG
+                </button>
+              </div>
+              {exam.pilihan_ganda.length === 0 && (
+                <p className="rounded-xl bg-slate-50 p-3 text-xs text-muted">
+                  Belum ada soal pilihan ganda.
+                </p>
+              )}
+              {exam.pilihan_ganda.map((question, questionIndex) => (
+                <section
+                  key={`pg-${questionIndex}`}
+                  className="space-y-4 rounded-2xl border border-slate-200 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <h5 className="text-sm font-bold">Soal {question.nomor}</h5>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateExam(resultIndex, (current) => ({
+                          ...current,
+                          pilihan_ganda: current.pilihan_ganda.filter(
+                            (_, index) => index !== questionIndex,
+                          ),
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 size={14} />
+                      Hapus soal
+                    </button>
+                  </div>
+                  {question.gambar_crop && (
+                    <img
+                      src={`data:image/png;base64,${question.gambar_crop.base64}`}
+                      alt={`Gambar soal ${question.nomor}`}
+                      className="max-h-64 max-w-full rounded-xl border border-slate-200 object-contain"
+                    />
+                  )}
+                  <EditorTextarea
+                    label="Bacaan / passage"
+                    value={question.passage ?? ""}
+                    onChange={(value) =>
+                      editMultipleChoice(resultIndex, questionIndex, (current) => ({
+                        ...current,
+                        passage: value,
+                      }))
+                    }
+                  />
+                  <EditorTextarea
+                    label="Pertanyaan"
+                    value={question.pertanyaan}
+                    onChange={(value) =>
+                      editMultipleChoice(resultIndex, questionIndex, (current) => ({
+                        ...current,
+                        pertanyaan: value,
+                      }))
+                    }
+                  />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {(
+                      [
+                        ["A", "opsi_a"],
+                        ["B", "opsi_b"],
+                        ["C", "opsi_c"],
+                        ["D", "opsi_d"],
+                        ["E", "opsi_e"],
+                      ] as const
+                    ).map(([label, key]) => (
+                      <EditorTextarea
+                        key={key}
+                        label={`Opsi ${label}`}
+                        value={question[key] ?? ""}
+                        rows={2}
+                        onChange={(value) =>
+                          editMultipleChoice(resultIndex, questionIndex, (current) => ({
+                            ...current,
+                            [key]: value || (key === "opsi_e" ? undefined : ""),
+                          }))
+                        }
+                      />
+                    ))}
+                  </div>
+                  <StatementEditor
+                    statements={question.pernyataan_bs ?? []}
+                    onChange={(statements) =>
+                      editMultipleChoice(resultIndex, questionIndex, (current) => ({
+                        ...current,
+                        pernyataan_bs: statements,
+                      }))
+                    }
+                  />
+                  {question.catatan_gambar && (
+                    <EditorTextarea
+                      label="Catatan gambar"
+                      value={question.catatan_gambar}
+                      rows={2}
+                      onChange={(value) =>
+                        editMultipleChoice(resultIndex, questionIndex, (current) => ({
+                          ...current,
+                          catatan_gambar: value,
+                        }))
+                      }
+                    />
+                  )}
+                </section>
+              ))}
+            </section>
+
+            <section className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="font-bold">Esai</h4>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateExam(resultIndex, (current) => ({
+                      ...current,
+                      essay: [
+                        ...current.essay,
+                        {
+                          nomor:
+                            Math.max(
+                              0,
+                              ...current.pilihan_ganda.map((question) => question.nomor),
+                              ...current.essay.map((question) => question.nomor),
+                            ) + 1,
+                          pertanyaan: "",
+                        },
+                      ],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal/25 px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
+                >
+                  <Plus size={14} />
+                  Tambah soal esai
+                </button>
+              </div>
+              {exam.essay.map((question, questionIndex) => (
+                <section
+                  key={`essay-${questionIndex}`}
+                  className="space-y-4 rounded-2xl border border-slate-200 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <h5 className="text-sm font-bold">Soal {question.nomor}</h5>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateExam(resultIndex, (current) => ({
+                          ...current,
+                          essay: current.essay.filter((_, index) => index !== questionIndex),
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 size={14} />
+                      Hapus soal
+                    </button>
+                  </div>
+                  {question.gambar_crop && (
+                    <img
+                      src={`data:image/png;base64,${question.gambar_crop.base64}`}
+                      alt={`Gambar soal esai ${question.nomor}`}
+                      className="max-h-64 max-w-full rounded-xl border border-slate-200 object-contain"
+                    />
+                  )}
+                  <EditorTextarea
+                    label="Bacaan / passage"
+                    value={question.passage ?? ""}
+                    onChange={(value) =>
+                      editEssay(resultIndex, questionIndex, (current) => ({
+                        ...current,
+                        passage: value,
+                      }))
+                    }
+                  />
+                  <EditorTextarea
+                    label="Pertanyaan"
+                    value={question.pertanyaan}
+                    onChange={(value) =>
+                      editEssay(resultIndex, questionIndex, (current) => ({
+                        ...current,
+                        pertanyaan: value,
+                      }))
+                    }
+                  />
+                  <StatementEditor
+                    statements={question.pernyataan_bs ?? []}
+                    onChange={(statements) =>
+                      editEssay(resultIndex, questionIndex, (current) => ({
+                        ...current,
+                        pernyataan_bs: statements,
+                      }))
+                    }
+                  />
+                  {question.catatan_gambar && (
+                    <EditorTextarea
+                      label="Catatan gambar"
+                      value={question.catatan_gambar}
+                      rows={2}
+                      onChange={(value) =>
+                        editEssay(resultIndex, questionIndex, (current) => ({
+                          ...current,
+                          catatan_gambar: value,
+                        }))
+                      }
+                    />
+                  )}
+                </section>
+              ))}
+            </section>
+
+            <section className="space-y-3 rounded-2xl bg-slate-50 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="font-bold">Kunci jawaban &amp; pembahasan</h4>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateExam(resultIndex, (current) => ({
+                      ...current,
+                      kunci_jawaban: [
+                        ...(current.kunci_jawaban ?? []),
+                        { nomor: 1, jawaban: "", pembahasan: "" },
+                      ],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal/25 bg-white px-3 py-2 text-xs font-semibold text-teal hover:bg-teal/[0.04]"
+                >
+                  <Plus size={14} />
+                  Tambah kunci
+                </button>
+              </div>
+              {(exam.kunci_jawaban ?? []).map((answer, answerIndex) => (
+                <div
+                  key={`answer-${answerIndex}`}
+                  className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[90px_1fr_1fr_auto]"
+                >
+                  <label className="text-xs font-semibold text-muted">
+                    Nomor
+                    <input
+                      type="number"
+                      min={1}
+                      value={answer.nomor}
+                      onChange={(event) =>
+                        updateExam(resultIndex, (current) => ({
+                          ...current,
+                          kunci_jawaban: current.kunci_jawaban?.map((item, index) =>
+                            index === answerIndex
+                              ? { ...item, nomor: Number(event.target.value) || 1 }
+                              : item,
+                          ),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2 text-sm text-ink outline-none focus:border-teal"
+                    />
+                  </label>
+                  <EditorTextarea
+                    label="Jawaban"
+                    value={answer.jawaban}
+                    rows={2}
+                    onChange={(value) =>
+                      updateExam(resultIndex, (current) => ({
+                        ...current,
+                        kunci_jawaban: current.kunci_jawaban?.map((item, index) =>
+                          index === answerIndex ? { ...item, jawaban: value } : item,
+                        ),
+                      }))
+                    }
+                  />
+                  <EditorTextarea
+                    label="Pembahasan"
+                    value={answer.pembahasan ?? ""}
+                    rows={2}
+                    onChange={(value) =>
+                      updateExam(resultIndex, (current) => ({
+                        ...current,
+                        kunci_jawaban: current.kunci_jawaban?.map((item, index) =>
+                          index === answerIndex
+                            ? { ...item, pembahasan: value || undefined }
+                            : item,
+                        ),
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Hapus kunci nomor ${answer.nomor}`}
+                    onClick={() =>
+                      updateExam(resultIndex, (current) => ({
+                        ...current,
+                        kunci_jawaban: current.kunci_jawaban?.filter(
+                          (_, index) => index !== answerIndex,
+                        ),
+                      }))
+                    }
+                    className="self-end rounded-lg p-2 text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              ))}
+              {(exam.kunci_jawaban ?? []).length === 0 && (
+                <p className="text-xs text-muted">Belum ada kunci jawaban.</p>
+              )}
+            </section>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function EditorTextarea({
+  label,
+  value,
+  onChange,
+  rows = 3,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  rows?: number;
+}) {
+  return (
+    <label className="block text-xs font-semibold text-muted">
+      {label}
+      <textarea
+        rows={rows}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal leading-5 text-ink outline-none transition focus:border-teal focus:ring-4 focus:ring-teal/10"
+      />
+    </label>
+  );
+}
+
+function StatementEditor({
+  statements,
+  onChange,
+}: {
+  statements: NonNullable<PreviewMultipleChoiceQuestion["pernyataan_bs"]>;
+  onChange: (
+    statements: NonNullable<PreviewMultipleChoiceQuestion["pernyataan_bs"]>,
+  ) => void;
+}) {
+  return (
+    <section className="space-y-3 rounded-xl bg-slate-50 p-3">
+      <div className="flex items-center justify-between">
+        <h6 className="text-xs font-bold">Pernyataan Benar / Salah</h6>
+        <button
+          type="button"
+          onClick={() => onChange([...statements, { teks: "" }])}
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-teal hover:bg-white"
+        >
+          <Plus size={13} />
+          Tambah pernyataan
+        </button>
+      </div>
+      {statements.map((statement, index) => (
+        <div
+          key={`statement-${index}`}
+          className="grid gap-2 sm:grid-cols-[1fr_130px_auto]"
+        >
+          <textarea
+            rows={2}
+            aria-label={`Teks pernyataan ${index + 1}`}
+            value={statement.teks}
+            onChange={(event) =>
+              onChange(
+                statements.map((item, itemIndex) =>
+                  itemIndex === index ? { ...item, teks: event.target.value } : item,
+                ),
+              )
+            }
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-teal"
+          />
+          <select
+            aria-label={`Kunci pernyataan ${index + 1}`}
+            value={statement.kunci ?? ""}
+            onChange={(event) =>
+              onChange(
+                statements.map((item, itemIndex) =>
+                  itemIndex === index
+                    ? {
+                        ...item,
+                        kunci: event.target.value
+                          ? (event.target.value as "Benar" | "Salah")
+                          : undefined,
+                      }
+                    : item,
+                ),
+              )
+            }
+            className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs outline-none focus:border-teal"
+          >
+            <option value="">Benar / Salah</option>
+            <option value="Benar">Benar</option>
+            <option value="Salah">Salah</option>
+          </select>
+          <button
+            type="button"
+            aria-label={`Hapus pernyataan ${index + 1}`}
+            onClick={() => onChange(statements.filter((_, itemIndex) => itemIndex !== index))}
+            className="rounded-lg p-2 text-rose-700 hover:bg-rose-50"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 

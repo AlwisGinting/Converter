@@ -7,10 +7,12 @@ Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya compact JSON sesuai s
 Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan mulai ulang penomoran untuk setiap batch.
 1. Abaikan dan buang total seluruh header/kop surat berulang di bagian atas setiap halaman (termasuk nama lembaga, label seperti "PAKET 2", dan teks sejenis), footer berulang di bagian bawah halaman, nomor halaman, serta watermark.
 2. Abaikan dan buang teks watermark diagonal atau berulang di tengah halaman, terutama URL promosi seperti "www.ruangparabintang.com" atau URL serupa; jangan pernah menganggap teks semacam itu sebagai isi soal.
-3. Ekstrak seluruh wacana/bacaan pengantar dan semua isi tabel data secara utuh ke field passage pada soal pertama yang merujuknya. Jangan memecah atau membuang baris, label, nilai, satuan, maupun judul kolom tabel. Soal berikutnya yang merujuk bacaan yang sama tidak perlu mengulang passage.
-4. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda. Koreksi typo OCR ringan hanya jika konteksnya jelas, misalnya "Za" menjadi "Zn" pada rumus kimia, "jumla" menjadi "jumlah", atau kapitalisasi kata di tengah kalimat seperti "Ketika" menjadi "ketika". Jangan mengubah angka, simbol, singkatan, maupun istilah yang belum pasti.
-5. Jangan keluarkan sintaks LaTeX mentah atau tanda dolar. Tulis rumus sebagai teks Unicode bersih yang siap cetak di Word: gunakan ×, ÷, ±, ≈, ≠, ≤, ≥, √, π, α, β, γ, Δ, θ, λ, μ, ρ, Σ, Ω, ° serta superscript/subscript Unicode seperti ², ³, ⁻¹, ₀, ₁, ₂, ₃, ₄. Contoh: H₂O, CO₂, 10⁻³ m/s², x² + 2x - 3 = 0, dan pecahan sebagai (a + b) / c. Hindari $...$, \\frac, \\sqrt, \\times, \\alpha, ^{2}, dan _{2}.
-6. Jika soal merujuk pada gambar, grafik, atau diagram yang tidak dapat direpresentasikan sebagai teks, isi catatan_gambar dengan deskripsi singkat letak gambar untuk penyisipan manual.
+3. Ekstrak seluruh wacana/bacaan pengantar dan semua isi tabel data secara utuh ke field passage pada soal pertama yang merujuknya. Untuk tabel angka (termasuk tabel data ekonomi seperti konsumsi barang), salin semua baris dan nilai ke dalam baris teks rapi dengan label dan nama kolom tetap jelas; contohnya: "Beras: P0=10.000, Q0=5, Pn=12.000". Jangan memecah atau membuang baris, label, nilai, satuan, maupun judul kolom. Soal berikutnya yang merujuk bacaan yang sama tidak perlu mengulang passage.
+4. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda. Koreksi typo OCR bahasa Indonesia atau simbol kimia umum jika konteksnya jelas, misalnya "meruopakan" menjadi "merupakan", "gugas" menjadi "gugus", "gulatamt" menjadi "glutamat", "planick" menjadi "Planck", "Mansuia" menjadi "Manusia", "Za" menjadi "Zn", dan "jumla" menjadi "jumlah"; benahi juga kapitalisasi kata di tengah kalimat seperti "Ketika" menjadi "ketika". Jangan mengubah angka, simbol, singkatan, maupun istilah yang belum pasti.
+5. Jangan keluarkan sintaks LaTeX mentah, tanda dolar, atau kata-kata yang mengeja format seperti "subscript" atau "superscript". Tulis rumus sebagai teks Unicode bersih yang siap cetak di Word: gunakan ×, ÷, ±, ≈, ≠, ≤, ≥, √, π, α, β, γ, Δ, θ, λ, μ, ρ, Σ, Ω, ° serta superscript/subscript Unicode seperti ², ³, ⁻¹, ₀, ₁, ₂, ₃, ₄, ₖ. Ubah notasi verbal seperti "E subscript k" menjadi simbol langsung "Eₖ"; gunakan karakter Unicode yang sesuai tanpa kata "subscript"/"superscript". Contoh: H₂O, CO₂, 10⁻³ m/s², x² + 2x - 3 = 0, dan pecahan sebagai (a + b) / c. Hindari $...$, \\frac, \\sqrt, \\times, \\alpha, ^{2}, dan _{2}.
+6. Untuk setiap gambar, grafik, atau diagram penting yang berada di halaman, isi gambar_bbox dengan kotak ternormalisasi skala 0–1000: {page, ymin, xmin, ymax, xmax}. page adalah nomor halaman 1-based di dalam PDF yang dilampirkan pada permintaan ini. Batas kotak harus mengurung objek gambar saja, bukan seluruh halaman. Tetap isi catatan_gambar dengan deskripsi singkat sebagai fallback jika gambar tidak dapat dipotong.
+7. Isi tipe_soal dengan salah satu "pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", atau "essay" sesuai bentuk soal. Untuk tabel Benar/Salah, ekstrak setiap pernyataan ke pernyataan_bs sebagai {teks, kunci?}; isi kunci hanya jika jawaban memang tercetak pada kunci jawaban sumber.
+8. Jika terdapat kunci jawaban atau pembahasan di bagian akhir PDF, ekstrak ke kunci_jawaban pada level root sebagai array {nomor, jawaban, pembahasan?}. Jangan menebak jawaban yang tidak tersedia.
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
@@ -52,6 +54,32 @@ const responseSchema = {
           passage: { type: Type.STRING },
           options: { type: Type.ARRAY, items: { type: Type.STRING } },
           catatan_gambar: { type: Type.STRING },
+          gambar_bbox: {
+            type: Type.OBJECT,
+            properties: {
+              page: { type: Type.INTEGER },
+              ymin: { type: Type.INTEGER },
+              xmin: { type: Type.INTEGER },
+              ymax: { type: Type.INTEGER },
+              xmax: { type: Type.INTEGER },
+            },
+            required: ["page", "ymin", "xmin", "ymax", "xmax"],
+          },
+          tipe_soal: {
+            type: Type.STRING,
+            enum: ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "essay"],
+          },
+          pernyataan_bs: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                teks: { type: Type.STRING },
+                kunci: { type: Type.STRING, enum: ["Benar", "Salah"] },
+              },
+              required: ["teks"],
+            },
+          },
         },
         required: ["nomor", "pertanyaan", "opsi_a", "opsi_b", "opsi_c", "opsi_d"],
       },
@@ -66,8 +94,46 @@ const responseSchema = {
           passage: { type: Type.STRING },
           options: { type: Type.ARRAY, items: { type: Type.STRING } },
           catatan_gambar: { type: Type.STRING },
+          gambar_bbox: {
+            type: Type.OBJECT,
+            properties: {
+              page: { type: Type.INTEGER },
+              ymin: { type: Type.INTEGER },
+              xmin: { type: Type.INTEGER },
+              ymax: { type: Type.INTEGER },
+              xmax: { type: Type.INTEGER },
+            },
+            required: ["page", "ymin", "xmin", "ymax", "xmax"],
+          },
+          tipe_soal: {
+            type: Type.STRING,
+            enum: ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "essay"],
+          },
+          pernyataan_bs: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                teks: { type: Type.STRING },
+                kunci: { type: Type.STRING, enum: ["Benar", "Salah"] },
+              },
+              required: ["teks"],
+            },
+          },
         },
         required: ["nomor", "pertanyaan"],
+      },
+    },
+    kunci_jawaban: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          nomor: { type: Type.INTEGER },
+          jawaban: { type: Type.STRING },
+          pembahasan: { type: Type.STRING },
+        },
+        required: ["nomor", "jawaban"],
       },
     },
   },
@@ -103,7 +169,13 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
         const index = nextChunkIndex;
         nextChunkIndex += 1;
         if (index >= chunks.length) return;
-        exams[index] = await extractExamChunk(chunks[index], ai, deadline, apiKey);
+        const extracted = await extractExamChunk(
+          chunks[index].buffer,
+          ai,
+          deadline,
+          apiKey,
+        );
+        exams[index] = offsetQuestionImagePages(extracted, chunks[index].startPage);
       }
     },
   );
@@ -148,8 +220,13 @@ async function extractExamChunk(
   return generateWithFallback(ai, pdf, deadline, apiKey);
 }
 
-async function splitPdfIntoChunks(sourcePdf: PDFDocument): Promise<Buffer[]> {
-  const chunks: Buffer[] = [];
+interface PdfChunk {
+  buffer: Buffer;
+  startPage: number;
+}
+
+async function splitPdfIntoChunks(sourcePdf: PDFDocument): Promise<PdfChunk[]> {
+  const chunks: PdfChunk[] = [];
   const pageCount = sourcePdf.getPageCount();
 
   for (let start = 0; start < pageCount; start += pageBatchSize) {
@@ -160,15 +237,30 @@ async function splitPdfIntoChunks(sourcePdf: PDFDocument): Promise<Buffer[]> {
       Array.from({ length: end - start }, (_, offset) => start + offset),
     );
     for (const page of pages) chunk.addPage(page);
-    chunks.push(Buffer.from(await chunk.save()));
+    chunks.push({ buffer: Buffer.from(await chunk.save()), startPage: start });
   }
 
   return chunks;
 }
 
+function offsetQuestionImagePages(exam: ParsedExam, startPage: number): ParsedExam {
+  const applyOffset = <T extends { gambar_bbox?: { page: number } }>(question: T): T => ({
+    ...question,
+    ...(question.gambar_bbox
+      ? { gambar_bbox: { ...question.gambar_bbox, page: question.gambar_bbox.page + startPage } }
+      : {}),
+  });
+  return {
+    ...exam,
+    pilihan_ganda: exam.pilihan_ganda.map(applyOffset),
+    essay: exam.essay.map(applyOffset),
+  };
+}
+
 function mergeChunkExams(exams: ParsedExam[]): ParsedExam {
   const multipleChoice = new Map<number, ParsedExam["pilihan_ganda"][number]>();
   const essay = new Map<number, ParsedExam["essay"][number]>();
+  const answers = new Map<number, NonNullable<ParsedExam["kunci_jawaban"]>[number]>();
 
   for (const exam of exams) {
     for (const question of exam.pilihan_ganda) {
@@ -182,6 +274,15 @@ function mergeChunkExams(exams: ParsedExam[]): ParsedExam {
       const current = essay.get(question.nomor);
       essay.set(question.nomor, current ? mergeEssayQuestions(current, question) : question);
     }
+    for (const answer of exam.kunci_jawaban ?? []) {
+      const current = answers.get(answer.nomor);
+      answers.set(answer.nomor, {
+        ...answer,
+        ...(current && current.pembahasan && !answer.pembahasan
+          ? { pembahasan: current.pembahasan }
+          : {}),
+      });
+    }
   }
 
   return {
@@ -189,6 +290,7 @@ function mergeChunkExams(exams: ParsedExam[]): ParsedExam {
     mata_pelajaran: exams.find((exam) => exam.mata_pelajaran.trim())?.mata_pelajaran ?? "",
     pilihan_ganda: [...multipleChoice.values()].sort((first, second) => first.nomor - second.nomor),
     essay: [...essay.values()].sort((first, second) => first.nomor - second.nomor),
+    kunci_jawaban: [...answers.values()].sort((first, second) => first.nomor - second.nomor),
   };
 }
 
@@ -207,6 +309,9 @@ function mergeMultipleChoiceQuestions(
     opsi_d: longerText(first.opsi_d, second.opsi_d),
     opsi_e: longerText(first.opsi_e ?? "", second.opsi_e ?? "") || undefined,
     catatan_gambar: first.catatan_gambar || second.catatan_gambar,
+    gambar_bbox: first.gambar_bbox ?? second.gambar_bbox,
+    tipe_soal: first.tipe_soal ?? second.tipe_soal,
+    pernyataan_bs: longerStatementList(first.pernyataan_bs ?? [], second.pernyataan_bs ?? []),
   };
 }
 
@@ -220,7 +325,14 @@ function mergeEssayQuestions(
     passage: longerText(first.passage ?? "", second.passage ?? ""),
     options: [...new Set([...(first.options ?? []), ...(second.options ?? [])])],
     catatan_gambar: first.catatan_gambar || second.catatan_gambar,
+    gambar_bbox: first.gambar_bbox ?? second.gambar_bbox,
+    tipe_soal: first.tipe_soal ?? second.tipe_soal,
+    pernyataan_bs: longerStatementList(first.pernyataan_bs ?? [], second.pernyataan_bs ?? []),
   };
+}
+
+function longerStatementList<T>(first: T[], second: T[]): T[] {
+  return second.length > first.length ? second : first;
 }
 
 function longerText(first: string, second: string): string {
@@ -240,6 +352,7 @@ function addQuestionDefaults(exam: ParsedExam): ParsedExam {
       passage: question.passage ?? "",
       options: question.options ?? [],
     })),
+    kunci_jawaban: exam.kunci_jawaban ?? [],
   };
 }
 
@@ -713,6 +826,37 @@ function isParsedExam(value: unknown): value is ParsedExam {
   const exam = value as Record<string, unknown>;
   const isStringArray = (value: unknown) =>
     Array.isArray(value) && value.every((item: unknown) => typeof item === "string");
+  const isImageBoundingBox = (value: unknown) => {
+    if (!value || typeof value !== "object") return false;
+    const box = value as Record<string, unknown>;
+    const coordinates = ["ymin", "xmin", "ymax", "xmax"];
+    return (
+      Number.isInteger(box.page) &&
+      Number(box.page) >= 1 &&
+      coordinates.every(
+        (key) => Number.isInteger(box[key]) && Number(box[key]) >= 0 && Number(box[key]) <= 1000,
+      ) &&
+      Number(box.ymin) < Number(box.ymax) &&
+      Number(box.xmin) < Number(box.xmax)
+    );
+  };
+  const isStatementArray = (value: unknown) =>
+    Array.isArray(value) &&
+    value.every((item: unknown) => {
+      if (!item || typeof item !== "object") return false;
+      const statement = item as Record<string, unknown>;
+      return (
+        typeof statement.teks === "string" &&
+        (statement.kunci === undefined ||
+          statement.kunci === "Benar" ||
+          statement.kunci === "Salah")
+      );
+    });
+  const isQuestionType = (value: unknown) =>
+    value === undefined ||
+    ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "essay"].includes(
+      String(value),
+    );
   const isQuestion = (value: unknown, multipleChoice: boolean) => {
     if (!value || typeof value !== "object") return false;
     const question = value as Record<string, unknown>;
@@ -722,7 +866,11 @@ function isParsedExam(value: unknown): value is ParsedExam {
       (typeof question.passage !== "undefined" &&
         typeof question.passage !== "string") ||
       (typeof question.options !== "undefined" &&
-        !isStringArray(question.options))
+        !isStringArray(question.options)) ||
+      (question.gambar_bbox !== undefined && !isImageBoundingBox(question.gambar_bbox)) ||
+      !isQuestionType(question.tipe_soal) ||
+      (question.pernyataan_bs !== undefined &&
+        !isStatementArray(question.pernyataan_bs))
     ) {
       return false;
     }
@@ -740,6 +888,17 @@ function isParsedExam(value: unknown): value is ParsedExam {
     Array.isArray(exam.pilihan_ganda) &&
     Array.isArray(exam.essay) &&
     exam.pilihan_ganda.every((item: unknown) => isQuestion(item, true)) &&
-    exam.essay.every((item: unknown) => isQuestion(item, false))
+    exam.essay.every((item: unknown) => isQuestion(item, false)) &&
+    (exam.kunci_jawaban === undefined ||
+      (Array.isArray(exam.kunci_jawaban) &&
+        exam.kunci_jawaban.every((item: unknown) => {
+          if (!item || typeof item !== "object") return false;
+          const answer = item as Record<string, unknown>;
+          return (
+            typeof answer.nomor === "number" &&
+            typeof answer.jawaban === "string" &&
+            (answer.pembahasan === undefined || typeof answer.pembahasan === "string")
+          );
+        })))
   );
 }

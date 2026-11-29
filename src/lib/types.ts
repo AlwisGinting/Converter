@@ -1,4 +1,36 @@
-export interface MultipleChoiceQuestion {
+export interface QuestionImageBoundingBox {
+  page: number;
+  ymin: number;
+  xmin: number;
+  ymax: number;
+  xmax: number;
+}
+
+export interface QuestionImageCrop {
+  buffer: Buffer;
+  width: number;
+  height: number;
+}
+
+export type ExamQuestionType =
+  | "pilihan_ganda"
+  | "pilihan_ganda_kompleks"
+  | "benar_salah"
+  | "essay";
+
+export interface TrueFalseStatement {
+  teks: string;
+  kunci?: "Benar" | "Salah";
+}
+
+interface QuestionImageFields {
+  gambar_bbox?: QuestionImageBoundingBox;
+  gambar_crop?: QuestionImageCrop;
+  tipe_soal?: ExamQuestionType;
+  pernyataan_bs?: TrueFalseStatement[];
+}
+
+export interface MultipleChoiceQuestion extends QuestionImageFields {
   nomor: number;
   pertanyaan: string;
   passage?: string;
@@ -11,7 +43,7 @@ export interface MultipleChoiceQuestion {
   catatan_gambar?: string;
 }
 
-export interface EssayQuestion {
+export interface EssayQuestion extends QuestionImageFields {
   nomor: number;
   pertanyaan: string;
   passage?: string;
@@ -24,6 +56,40 @@ export interface ParsedExam {
   mata_pelajaran: string;
   pilihan_ganda: MultipleChoiceQuestion[];
   essay: EssayQuestion[];
+  kunci_jawaban?: AnswerKeyEntry[];
+}
+
+export interface PreviewImageData {
+  base64: string;
+  width: number;
+  height: number;
+}
+
+export type PreviewMultipleChoiceQuestion = Omit<
+  MultipleChoiceQuestion,
+  "gambar_crop"
+> & { gambar_crop?: PreviewImageData };
+
+export type PreviewEssayQuestion = Omit<EssayQuestion, "gambar_crop"> & {
+  gambar_crop?: PreviewImageData;
+};
+
+export interface PreviewParsedExam
+  extends Omit<ParsedExam, "pilihan_ganda" | "essay"> {
+  pilihan_ganda: PreviewMultipleChoiceQuestion[];
+  essay: PreviewEssayQuestion[];
+}
+
+export interface PreviewDocumentResult {
+  sourceFilename: string;
+  exam?: PreviewParsedExam;
+  error?: string;
+}
+
+export interface AnswerKeyEntry {
+  nomor: number;
+  jawaban: string;
+  pembahasan?: string;
 }
 
 export interface ConversionHistory {

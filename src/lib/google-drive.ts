@@ -32,7 +32,7 @@ async function uploadExamOutputsToDrive(
     throw new Error("Select at least one output format.");
   }
 
-  const drive = createDriveClient();
+  const drive = getDriveClient();
   const folderId = process.env.GOOGLE_DRIVE_FOLDER_ID;
   if (!folderId) throw new Error("GOOGLE_DRIVE_FOLDER_ID is not configured.");
 
@@ -105,7 +105,7 @@ async function uploadExamOutputsToDrive(
     links.pdfUrl = getWebViewLink(pdfFile);
 
     if (!options.exportGoogleDocs) {
-      await drive.files.delete({ fileId: googleDocId });
+      await drive.files.delete({ fileId: googleDocId, supportsAllDrives: true });
     }
   }
 
@@ -144,11 +144,52 @@ function captureUpload(
   );
 }
 
-function createDriveClient(): drive_v3.Drive {
+export function getDriveClient(): drive_v3.Drive {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
+  if (clientId && clientSecret && refreshToken) {
+    const auth = new google.auth.OAuth2(clientId, clientSecret);
+    auth.setCredentials({ refresh_token: refreshToken });
+    return google.drive({ version: "v3", auth });
+  }
+
+  const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+  if (serviceAccountJson) {
+    let credentials: Record<string, unknown>;
+    try {
+      credentials = JSON.parse(serviceAccountJson) as Record<string, unknown>;
+    } catch (error) {
+      throw new Error(
+        `GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON: ${
+          error instanceof Error ? error.message : "invalid JSON"
+        }`,
+      );
+    }
+    const email = credentials.client_email;
+    const privateKey =
+      typeof credentials.private_key === "string"
+        ? credentials.private_key.replace(/\\n/g, "\n")
+        : "";
+    if (typeof email !== "string" || !privateKey) {
+      throw new Error(
+        "GOOGLE_SERVICE_ACCOUNT_JSON must contain client_email and private_key.",
+      );
+    }
+    const auth = new google.auth.JWT({
+      email,
+      key: privateKey,
+      scopes: ["https://www.googleapis.com/auth/drive"],
+    });
+    return google.drive({ version: "v3", auth });
+  }
+
   const email = process.env.GOOGLE_CLIENT_EMAIL;
   const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n");
   if (!email || !privateKey) {
-    throw new Error("GOOGLE_CLIENT_EMAIL and GOOGLE_PRIVATE_KEY must be configured.");
+    throw new Error(
+      "Configure Google Drive OAuth2 credentials or a service account (GOOGLE_SERVICE_ACCOUNT_JSON or legacy GOOGLE_CLIENT_EMAIL/GOOGLE_PRIVATE_KEY).",
+    );
   }
 
   const auth = new google.auth.JWT({
@@ -172,6 +213,7 @@ async function createDriveFile(
       body: Readable.from([buffer]),
     },
     fields: "id,webViewLink,name",
+    supportsAllDrives: true,
   });
   return data;
 }
@@ -198,13 +240,13 @@ function getUserFriendlyDriveError(error: unknown): string {
     return "Kuota Google Drive telah habis. DOCX tetap tersedia untuk diunduh langsung.";
   }
   if (/\binvalid_grant\b/i.test(details)) {
-    return "Autentikasi Service Account Google gagal. Minta administrator memeriksa kredensial Google Drive.";
+    return "Autentikasi Google Drive gagal. Periksa refresh token OAuth2 atau kredensial Service Account.";
   }
   if (/\bnotfound\b|not found|404/i.test(details)) {
-    return "Folder Google Drive tidak ditemukan atau belum dibagikan ke Service Account. Periksa GOOGLE_DRIVE_FOLDER_ID dan izinnya.";
+    return "Folder Google Drive tidak ditemukan atau akun autentikasi tidak memiliki akses. Periksa GOOGLE_DRIVE_FOLDER_ID dan izinnya.";
   }
   if (/permission|forbidden|403/i.test(details)) {
-    return "Service Account tidak memiliki izin untuk menyimpan file di folder Google Drive.";
+    return "Akun autentikasi tidak memiliki izin untuk menyimpan file di folder Google Drive.";
   }
   const message = error instanceof Error ? error.message : "";
   return message
