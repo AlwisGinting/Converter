@@ -1233,11 +1233,25 @@ function PreviewEditor({
                         ["E", "opsi_e"],
                       ] as const
                     ).map(([label, key]) => (
-                      <EditorTextarea
+                      <OptionEditor
                         key={key}
-                        label={`Opsi ${label}`}
                         value={question[key] ?? ""}
-                        rows={2}
+                        label={label}
+                        isAnswer={isCorrectOption(
+                          exam.kunci_jawaban?.find(
+                            (answer) => answer.nomor === question.nomor,
+                          )?.jawaban ?? "",
+                          label,
+                          question[key] ?? "",
+                        )}
+                        onSetAnswer={() =>
+                          updateQuestionAnswerKey(
+                            resultIndex,
+                            question.nomor,
+                            "jawaban",
+                            label,
+                          )
+                        }
                         onChange={(value) =>
                           editMultipleChoice(resultIndex, questionIndex, (current) => ({
                             ...current,
@@ -1279,7 +1293,7 @@ function PreviewEditor({
                         exam.kunci_jawaban?.find((answer) => answer.nomor === question.nomor)
                           ?.pembahasan ?? ""
                       }
-                      rows={2}
+                      rows={1}
                       onChange={(value) =>
                         updateQuestionAnswerKey(
                           resultIndex,
@@ -1431,7 +1445,7 @@ function PreviewEditor({
                         exam.kunci_jawaban?.find((answer) => answer.nomor === question.nomor)
                           ?.pembahasan ?? ""
                       }
-                      rows={2}
+                      rows={1}
                       onChange={(value) =>
                         updateQuestionAnswerKey(
                           resultIndex,
@@ -1524,7 +1538,7 @@ function PreviewEditor({
                   <EditorTextarea
                     label="Pembahasan"
                     value={answer.pembahasan ?? ""}
-                    rows={2}
+                    rows={1}
                     onChange={(value) =>
                       updateExam(resultIndex, (current) => ({
                         ...current,
@@ -1579,13 +1593,158 @@ function EditorTextarea({
   return (
     <label className="block text-xs font-semibold text-muted">
       {label}
-      <textarea
+      <AutoResizeTextarea
+        label={label}
         rows={rows}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal leading-5 text-ink outline-none transition focus:border-teal focus:ring-4 focus:ring-teal/10"
+        onChange={onChange}
+        className="mt-1.5 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal leading-5 text-ink outline-none transition focus:border-teal focus:ring-4 focus:ring-teal/10"
       />
     </label>
+  );
+}
+
+type OptionLabel = "A" | "B" | "C" | "D" | "E";
+
+const optionColors: Record<
+  OptionLabel,
+  { card: string; badge: string; focus: string }
+> = {
+  A: {
+    card: "border-emerald-200 bg-emerald-50/40",
+    badge: "bg-emerald-600",
+    focus: "focus-within:ring-emerald-300",
+  },
+  B: {
+    card: "border-sky-200 bg-sky-50/40",
+    badge: "bg-sky-600",
+    focus: "focus-within:ring-sky-300",
+  },
+  C: {
+    card: "border-indigo-200 bg-indigo-50/40",
+    badge: "bg-indigo-600",
+    focus: "focus-within:ring-indigo-300",
+  },
+  D: {
+    card: "border-amber-200 bg-amber-50/40",
+    badge: "bg-amber-600",
+    focus: "focus-within:ring-amber-300",
+  },
+  E: {
+    card: "border-rose-200 bg-rose-50/40",
+    badge: "bg-rose-600",
+    focus: "focus-within:ring-rose-300",
+  },
+};
+
+function OptionEditor({
+  label,
+  value,
+  isAnswer,
+  onChange,
+  onSetAnswer,
+}: {
+  label: OptionLabel;
+  value: string;
+  isAnswer: boolean;
+  onChange: (value: string) => void;
+  onSetAnswer: () => void;
+}) {
+  const colors = optionColors[label];
+  return (
+    <div
+      className={`rounded-xl border p-3 transition focus-within:ring-2 ${
+        isAnswer
+          ? "border-emerald-500 bg-emerald-50/80 focus-within:ring-emerald-300"
+          : `${colors.card} ${colors.focus}`
+      }`}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white ${isAnswer ? "bg-emerald-600" : colors.badge}`}
+          >
+            {label}
+          </span>
+          <span className="text-xs font-semibold text-ink">Opsi {label}</span>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {isAnswer && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white">
+              <Check size={11} />
+              Kunci Jawaban
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onSetAnswer}
+            className="rounded-lg px-2 py-1 text-[10px] font-semibold text-teal transition hover:bg-white/80 hover:text-teal-800"
+          >
+            Jadikan Kunci
+          </button>
+        </div>
+      </div>
+      <AutoResizeTextarea
+        label={`Opsi ${label}`}
+        value={value}
+        onChange={onChange}
+        rows={1}
+        className="rounded-lg border border-white/80 bg-white/80 px-2.5 py-2 text-sm leading-5 text-ink outline-none transition focus:border-teal"
+      />
+    </div>
+  );
+}
+
+function AutoResizeTextarea({
+  label,
+  value,
+  onChange,
+  rows,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  rows: number;
+  className: string;
+}) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const resize = (textarea: HTMLTextAreaElement) => {
+    textarea.style.height = "auto";
+    textarea.style.height = `${textarea.scrollHeight}px`;
+  };
+
+  useEffect(() => {
+    if (textareaRef.current) resize(textareaRef.current);
+  }, [value, rows]);
+
+  return (
+    <textarea
+      ref={textareaRef}
+      aria-label={label}
+      rows={rows}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      onInput={(event) => resize(event.currentTarget)}
+      className={`min-h-[42px] w-full overflow-hidden resize-none ${className}`}
+    />
+  );
+}
+
+function isCorrectOption(
+  answer: string,
+  option: OptionLabel,
+  optionValue: string,
+): boolean {
+  const normalized = answer.trim().toUpperCase();
+  const match = /^(?:JAWABAN\s*[:.-]\s*)?(?:OPSI\s*)?([A-E])(?:[.)\s:,-]|$)/.exec(
+    normalized,
+  );
+  return (
+    match?.[1] === option ||
+    (optionValue.trim() !== "" &&
+      normalized === optionValue.trim().toUpperCase())
   );
 }
 
