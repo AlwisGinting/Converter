@@ -13,6 +13,12 @@ Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan 
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
+const allowedDiscoveredModels = new Set([
+  "gemini-3.8-flash",
+  "gemini-3.5-flash",
+  "gemini-3.0-flash",
+  "gemini-2.5-flash",
+]);
 const fallbackModels = ["gemini-3.5-flash-lite", "gemini-3.0-flash"];
 const pageBatchSize = 4;
 const maxConcurrentBatches = 3;
@@ -374,11 +380,11 @@ async function discoverAvailableFlashModel(
 }
 
 function isEligibleFlashModel(model: Model): boolean {
-  const name = model.name?.toLowerCase() ?? "";
+  const name = model.name?.replace(/^models\//, "").toLowerCase() ?? "";
   const supportedActions = model.supportedActions ?? [];
   return (
-    name.includes("flash") &&
-    !/(vision|embedding|tts|image)/i.test(name) &&
+    allowedDiscoveredModels.has(name) &&
+    !/(audio|live|tts|image|vision|embedding|thinking|robotics)/i.test(name) &&
     supportedActions.some((action) => action.toLowerCase() === "generatecontent")
   );
 }
@@ -477,13 +483,30 @@ async function requestAndParseModel(
   encodedPdf: string,
   deadline: number,
 ): Promise<ParsedExam> {
+  let result;
+  try {
+    result = await generateForModel(ai, model, encodedPdf, deadline, true);
+  } catch (error) {
+    if (!isInvalidArgumentError(error)) throw error;
+    result = await generateForModel(ai, model, encodedPdf, deadline, false);
+  }
+  return parseExamResponse(result.text ?? "");
+}
+
+async function generateForModel(
+  ai: GoogleGenAI,
+  model: string,
+  encodedPdf: string,
+  deadline: number,
+  includeResponseSchema: boolean,
+) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw new Error("Waktu ekstraksi PDF telah habis.");
   const timeout = Math.min(requestTimeoutMs, remaining);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);
   try {
-    const result = await ai.models.generateContent({
+    return await ai.models.generateContent({
       model,
       contents: [
         {
@@ -497,9 +520,8 @@ async function requestAndParseModel(
       config: {
         systemInstruction: extractionInstructions,
         responseMimeType: "application/json",
-        responseSchema,
+        ...(includeResponseSchema ? { responseSchema } : {}),
         maxOutputTokens: 8192,
-        thinkingConfig: { thinkingBudget: 0 },
         httpOptions: {
           timeout,
           retryOptions: { attempts: 1 },
@@ -507,14 +529,21 @@ async function requestAndParseModel(
         abortSignal: controller.signal,
       },
     });
-    return parseExamResponse(result.text ?? "");
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
+function isInvalidArgumentError(error: unknown): boolean {
+  return (
+    getGeminiStatus(error) === 400 &&
+    /\bINVALID_ARGUMENT\b|invalid argument/i.test(getNestedErrorText(error))
+  );
+}
+
 function isRetryableGeminiError(error: unknown): boolean {
   const status = getGeminiStatus(error);
+  if (status === 400 && isInvalidArgumentError(error)) return true;
   if ([404, 429, 500, 503, 504].includes(status ?? 0)) return true;
   const details = getNestedErrorText(error);
   return (
@@ -556,14 +585,15 @@ function getGeminiStatus(error: unknown): number | undefined {
 }
 
 function parseStatus(value: unknown): number | undefined {
-  if (typeof value === "number" && [404, 429, 500, 503, 504].includes(value)) return value;
+  if (typeof value === "number" && [400, 404, 429, 500, 503, 504].includes(value)) return value;
   if (typeof value !== "string") return undefined;
+  if (value.toUpperCase().includes("INVALID_ARGUMENT")) return 400;
   if (value.toUpperCase().includes("NOT_FOUND")) return 404;
   if (value.toUpperCase().includes("INTERNAL")) return 500;
   if (value.toUpperCase().includes("DEADLINE_EXCEEDED")) return 504;
   if (value.toUpperCase().includes("UNAVAILABLE")) return 503;
   if (value.toUpperCase().includes("RESOURCE_EXHAUSTED")) return 429;
-  const match = value.match(/\b(404|429|500|503|504)\b/);
+  const match = value.match(/\b(400|404|429|500|503|504)\b/);
   return match ? Number(match[1]) : undefined;
 }
 
