@@ -38,6 +38,9 @@ export async function buildExamDocx(
   const title = sanitizeXmlText(
     options.title?.trim() || safeExam.judul_dokumen.trim() || "Soal Ujian",
   );
+  const passageTracker = { previous: "" };
+  const questionsXml = buildMultipleChoiceXml(safeExam, passageTracker);
+  const essayXml = buildEssayXml(safeExam, passageTracker);
   const zip = new PizZip(templateBuffer);
   const documentXmlFile = zip.file("word/document.xml");
   if (!documentXmlFile) {
@@ -69,8 +72,8 @@ export async function buildExamDocx(
       pilihan_ganda: safeExam.pilihan_ganda,
       questions: safeExam.pilihan_ganda,
       essay: safeExam.essay,
-      questionsXml: hasQuestionLoop ? buildMultipleChoiceXml(safeExam) : "",
-      essayXml: hasQuestionLoop ? buildEssayXml(safeExam) : "",
+      questionsXml: hasQuestionLoop ? questionsXml : "",
+      essayXml: hasQuestionLoop ? essayXml : "",
     });
   } catch (error) {
     const details = getDocxtemplaterErrorDetails(error);
@@ -88,10 +91,10 @@ export async function buildExamDocx(
     }
     const questionContent = [
       ...(safeExam.pilihan_ganda.length > 0
-        ? [sectionHeading("PILIHAN GANDA"), buildMultipleChoiceXml(safeExam)]
+        ? [sectionHeading("PILIHAN GANDA"), questionsXml]
         : []),
       ...(safeExam.essay.length > 0
-        ? [sectionHeading("ESSAY"), buildEssayXml(safeExam)]
+        ? [sectionHeading("ESSAY"), essayXml]
         : []),
     ].join("");
     outputZip.file(
@@ -167,41 +170,58 @@ function getDocxtemplaterErrorDetails(error: unknown): string[] {
   });
 }
 
-function buildMultipleChoiceXml(exam: ParsedExam): string {
+interface PassageTracker {
+  previous: string;
+}
+
+interface ParagraphOptions {
+  before?: number;
+  after?: number;
+  line?: number;
+  left?: number;
+  hanging?: number;
+  align?: "left" | "both";
+  keepNext?: boolean;
+}
+
+const examRunProperties =
+  '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Times New Roman" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/>';
+
+function buildMultipleChoiceXml(
+  exam: ParsedExam,
+  passageTracker: PassageTracker,
+): string {
   const paragraphs = exam.pilihan_ganda.flatMap((question) => {
-    const result: string[] = [];
-    if (question.passage?.trim()) {
-      result.push(
-        paragraph(
-          `<w:r><w:rPr><w:b/></w:rPr><w:t>Bacaan: </w:t></w:r>${textWithLatexToWordRuns(question.passage)}`,
-          true,
-        ),
-      );
-    }
-    result.push(
-      paragraph(
-        `<w:r><w:rPr><w:b/></w:rPr><w:t>${question.nomor}. </w:t></w:r>${textWithLatexToWordRuns(question.pertanyaan)}`,
-      ),
-    );
-    let choices: [string, string][] = [
+    const result = passageParagraphs(question.passage ?? "", passageTracker);
+    result.push(questionParagraph(question.nomor, question.pertanyaan));
+    const availableChoices: [string, string][] = [
       ["A", question.opsi_a],
       ["B", question.opsi_b],
       ["C", question.opsi_c],
       ["D", question.opsi_d],
       ...(question.opsi_e ? [["E", question.opsi_e] as [string, string]] : []),
     ];
-    if (question.options?.length && choices.every(([, value]) => !value.trim())) {
-      choices = question.options.map((value, index) => [
-        String.fromCharCode(65 + index),
-        value,
-      ]);
+    let choices = availableChoices.filter(([, value]) => value.trim().length > 0);
+    if (question.options?.length && choices.length === 0) {
+      choices = question.options.map(
+        (value, index) =>
+          [String.fromCharCode(65 + index), value] as [string, string],
+      );
     }
 
-    for (const [label, value] of choices) {
+    for (const [index, [label, value]] of choices.entries()) {
       result.push(
         paragraph(
-          `<w:r><w:t>${label}. </w:t></w:r>${textWithLatexToWordRuns(value)}`,
-          true,
+          styledRuns(
+            `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(label)}. </w:t></w:r>`,
+          ) + formulaRuns(value),
+          {
+            before: 0,
+            after: index === choices.length - 1 ? 160 : 40,
+            left: 720,
+            hanging: 360,
+            align: "left",
+          },
         ),
       );
     }
@@ -213,25 +233,13 @@ function buildMultipleChoiceXml(exam: ParsedExam): string {
 
   return paragraphs.length > 0
     ? paragraphs.join("")
-    : paragraph("<w:r><w:t>Tidak ada soal pilihan ganda yang terdeteksi.</w:t></w:r>");
+    : paragraph(formulaRuns("Tidak ada soal pilihan ganda yang terdeteksi."));
 }
 
-function buildEssayXml(exam: ParsedExam): string {
+function buildEssayXml(exam: ParsedExam, passageTracker: PassageTracker): string {
   const paragraphs = exam.essay.flatMap((question) => {
-    const result: string[] = [];
-    if (question.passage?.trim()) {
-      result.push(
-        paragraph(
-          `<w:r><w:rPr><w:b/></w:rPr><w:t>Bacaan: </w:t></w:r>${textWithLatexToWordRuns(question.passage)}`,
-          true,
-        ),
-      );
-    }
-    result.push(
-      paragraph(
-        `<w:r><w:rPr><w:b/></w:rPr><w:t>${question.nomor}. </w:t></w:r>${textWithLatexToWordRuns(question.pertanyaan)}`,
-      ),
-    );
+    const result = passageParagraphs(question.passage ?? "", passageTracker);
+    result.push(questionParagraph(question.nomor, question.pertanyaan));
     if (question.catatan_gambar) {
       result.push(noteParagraph(question.catatan_gambar));
     }
@@ -240,11 +248,182 @@ function buildEssayXml(exam: ParsedExam): string {
 
   return paragraphs.length > 0
     ? paragraphs.join("")
-    : paragraph("<w:r><w:t>Tidak ada soal esai yang terdeteksi.</w:t></w:r>");
+    : paragraph(formulaRuns("Tidak ada soal esai yang terdeteksi."));
 }
 
 function sectionHeading(title: string): string {
-  return paragraph(`<w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(title)}</w:t></w:r>`);
+  const runs = styledRuns(
+    `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(title)}</w:t></w:r>`,
+  );
+  return paragraph(runs, { before: 240, after: 120, align: "left", keepNext: true });
+}
+
+function passageParagraphs(passage: string, tracker: PassageTracker): string[] {
+  if (!passage.trim()) return [];
+  if (tracker.previous && passageSimilarity(tracker.previous, passage) > 0.85) return [];
+
+  tracker.previous = passage;
+  const label = styledRuns(
+    '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Bacalah teks berikut untuk menjawab soal terkait:</w:t></w:r>',
+  );
+  return [
+    paragraph(label, { after: 0, align: "left", keepNext: true }),
+    paragraph(formulaRuns(passage), { after: 120, line: 276, align: "both" }),
+  ];
+}
+
+function questionParagraph(number: number, question: string): string {
+  const numberRun = styledRuns(
+    `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${number}. </w:t></w:r>`,
+  );
+  return paragraph(numberRun + formulaRuns(question), {
+    before: 120,
+    after: 60,
+    line: 276,
+    left: 360,
+    hanging: 360,
+    align: "both",
+  });
+}
+
+function passageSimilarity(first: string, second: string): number {
+  const normalize = (value: string) =>
+    Array.from(
+      value
+        .normalize("NFKC")
+        .toLocaleLowerCase("id-ID")
+        .replace(/[\s\p{P}]/gu, ""),
+    );
+  const left = normalize(first);
+  const right = normalize(second);
+  if (left.join("") === right.join("")) return 1;
+  if (left.length < 3 || right.length < 3) return 0;
+  const grams = (characters: string[]) =>
+    new Set(
+      Array.from({ length: characters.length - 2 }, (_, index) =>
+        characters.slice(index, index + 3).join(""),
+      ),
+    );
+  const leftGrams = grams(left);
+  const rightGrams = grams(right);
+  let intersection = 0;
+  for (const gram of leftGrams) {
+    if (rightGrams.has(gram)) intersection += 1;
+  }
+  return (2 * intersection) / (leftGrams.size + rightGrams.size);
+}
+
+function formulaRuns(value: string): string {
+  const normalized = normalizeFormulaText(value);
+  const scriptExpression = /(\^|_)(?:\{([^{}]*)\}|([+-]?\d+))/g;
+  const runs: string[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = scriptExpression.exec(normalized)) !== null) {
+    if (match.index > cursor) {
+      runs.push(plainTextRuns(normalized.slice(cursor, match.index)));
+    }
+    const script = (match[2] ?? match[3] ?? "").replace(/[{}$]/g, "");
+    if (script) {
+      const verticalAlign = match[1] === "^" ? "superscript" : "subscript";
+      runs.push(
+        `<w:r><w:rPr>${examRunProperties}<w:vertAlign w:val="${verticalAlign}"/></w:rPr><w:t xml:space="preserve">${escapeXml(script)}</w:t></w:r>`,
+      );
+    }
+    cursor = scriptExpression.lastIndex;
+  }
+  if (cursor < normalized.length) {
+    runs.push(plainTextRuns(normalized.slice(cursor)));
+  }
+  return runs.join("");
+}
+
+function normalizeFormulaText(value: string): string {
+  let text = value.replace(/\$/g, "").replace(/\\_/g, "_").replace(/\\\^/g, "^");
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const fraction = /\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/.exec(text);
+    if (!fraction) break;
+    text = text.replace(fraction[0], `(${fraction[1]}) / (${fraction[2]})`);
+  }
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const root = /\\sqrt\s*\{([^{}]*)\}/.exec(text);
+    if (!root) break;
+    text = text.replace(root[0], `√(${root[1]})`);
+  }
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const wrapper = /\\(?:mathrm|text|operatorname|mathbf|mathit|ce)\s*\{([^{}]*)\}/.exec(
+      text,
+    );
+    if (!wrapper) break;
+    text = text.replace(wrapper[0], wrapper[1]);
+  }
+
+  const commands: Record<string, string> = {
+    alpha: "α",
+    beta: "β",
+    gamma: "γ",
+    delta: "δ",
+    Delta: "Δ",
+    theta: "θ",
+    lambda: "λ",
+    mu: "μ",
+    rho: "ρ",
+    Sigma: "Σ",
+    sigma: "σ",
+    Omega: "Ω",
+    omega: "ω",
+    pi: "π",
+    times: "×",
+    cdot: "·",
+    div: "÷",
+    pm: "±",
+    approx: "≈",
+    neq: "≠",
+    ne: "≠",
+    le: "≤",
+    leq: "≤",
+    ge: "≥",
+    geq: "≥",
+    infty: "∞",
+    rightarrow: "→",
+    leftarrow: "←",
+    leftrightarrow: "↔",
+    degree: "°",
+    circ: "°",
+    sum: "Σ",
+    prod: "Π",
+    int: "∫",
+    partial: "∂",
+    proportional: "∝",
+    propto: "∝",
+    perp: "⊥",
+    parallel: "∥",
+    left: "",
+    right: "",
+    quad: " ",
+    qquad: " ",
+    displaystyle: "",
+    textstyle: "",
+  };
+  text = text
+    .replace(/\\([A-Za-z]+)/g, (command, name: string) => commands[name] ?? "")
+    .replace(/\\([%&#{}])/g, "$1")
+    .replace(/\\[,;!]/g, " ")
+    .replace(/\s+/g, " ");
+  return text;
+}
+
+function plainTextRuns(value: string): string {
+  const cleaned = value.replace(/[{}$]/g, "");
+  return styledRuns(textWithLatexToWordRuns(cleaned));
+}
+
+function styledRuns(runs: string): string {
+  return runs.replace(/<w:r>(?:<w:rPr>)?/g, (runStart) =>
+    runStart.endsWith("<w:rPr>")
+      ? `${runStart}${examRunProperties}`
+      : `<w:r><w:rPr>${examRunProperties}</w:rPr>`,
+  );
 }
 
 function insertBeforeFinalSectionProperties(xml: string, content: string): string {
@@ -277,13 +456,23 @@ function insertBeforeFinalSectionProperties(xml: string, content: string): strin
 }
 
 function noteParagraph(note: string): string {
-  return paragraph(
-    `<w:r><w:rPr><w:i/></w:rPr><w:t>[Catatan gambar: ${escapeXml(note)}]</w:t></w:r>`,
-    true,
+  const runs = styledRuns(
+    `<w:r><w:rPr><w:i/><w:color w:val="595959"/></w:rPr><w:t xml:space="preserve">[Catatan gambar: ${escapeXml(note)}]</w:t></w:r>`,
   );
+  return paragraph(runs, { after: 120, left: 360, align: "left" });
 }
 
-function paragraph(runs: string, indented = false): string {
-  const indent = indented ? '<w:ind w:left="360"/>' : "";
-  return `<w:p><w:pPr><w:pStyle w:val="BodyText"/><w:spacing w:after="80"/>${indent}</w:pPr>${runs}</w:p>`;
+function paragraph(runs: string, options: ParagraphOptions = {}): string {
+  const spacing = `<w:spacing w:before="${options.before ?? 0}" w:after="${options.after ?? 0}"${
+    options.line ? ` w:line="${options.line}" w:lineRule="auto"` : ""
+  }/>`;
+  const indent =
+    options.left !== undefined
+      ? `<w:ind w:left="${options.left}"${
+          options.hanging !== undefined ? ` w:hanging="${options.hanging}"` : ""
+        }/>`
+      : "";
+  const alignment = options.align ? `<w:jc w:val="${options.align}"/>` : "";
+  const keepNext = options.keepNext ? "<w:keepNext/>" : "";
+  return `<w:p><w:pPr><w:pStyle w:val="BodyText"/>${keepNext}${spacing}${indent}${alignment}</w:pPr>${runs}</w:p>`;
 }

@@ -7,9 +7,10 @@ Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya compact JSON sesuai s
 Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan mulai ulang penomoran untuk setiap batch.
 1. Abaikan dan buang total seluruh header/kop surat berulang di bagian atas setiap halaman (termasuk nama lembaga, label seperti "PAKET 2", dan teks sejenis), footer berulang di bagian bawah halaman, nomor halaman, serta watermark.
 2. Abaikan dan buang teks watermark diagonal atau berulang di tengah halaman, terutama URL promosi seperti "www.ruangparabintang.com" atau URL serupa; jangan pernah menganggap teks semacam itu sebagai isi soal.
-3. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda.
-4. Semua rumus matematika, satuan fisika berpangkat/simbol Yunani, serta rumus dan reaksi kimia (termasuk subscript/ion) wajib menjadi LaTeX standar di dalam $...$ (inline) atau $$...$$ (display).
-5. Jika soal merujuk pada gambar, grafik, atau diagram yang tidak dapat direpresentasikan sebagai teks, isi catatan_gambar dengan deskripsi singkat letak gambar untuk penyisipan manual.
+3. Ekstrak seluruh wacana/bacaan pengantar dan semua isi tabel data secara utuh ke field passage pada soal pertama yang merujuknya. Jangan memecah atau membuang baris, label, nilai, satuan, maupun judul kolom tabel. Soal berikutnya yang merujuk bacaan yang sama tidak perlu mengulang passage.
+4. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda. Koreksi typo OCR ringan hanya jika konteksnya jelas, misalnya "Za" menjadi "Zn" pada rumus kimia, "jumla" menjadi "jumlah", atau kapitalisasi kata di tengah kalimat seperti "Ketika" menjadi "ketika". Jangan mengubah angka, simbol, singkatan, maupun istilah yang belum pasti.
+5. Jangan keluarkan sintaks LaTeX mentah atau tanda dolar. Tulis rumus sebagai teks Unicode bersih yang siap cetak di Word: gunakan ×, ÷, ±, ≈, ≠, ≤, ≥, √, π, α, β, γ, Δ, θ, λ, μ, ρ, Σ, Ω, ° serta superscript/subscript Unicode seperti ², ³, ⁻¹, ₀, ₁, ₂, ₃, ₄. Contoh: H₂O, CO₂, 10⁻³ m/s², x² + 2x - 3 = 0, dan pecahan sebagai (a + b) / c. Hindari $...$, \\frac, \\sqrt, \\times, \\alpha, ^{2}, dan _{2}.
+6. Jika soal merujuk pada gambar, grafik, atau diagram yang tidak dapat direpresentasikan sebagai teks, isi catatan_gambar dengan deskripsi singkat letak gambar untuk penyisipan manual.
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
