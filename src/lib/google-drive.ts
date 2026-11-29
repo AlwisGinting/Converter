@@ -28,51 +28,68 @@ export async function uploadExamOutputs(
     gdocsUrl: null,
     pdfUrl: null,
   };
+
+  const docxUpload = options.exportDocx
+    ? captureUpload(
+        createDriveFile(
+          drive,
+          {
+            name: `${fileBaseName}.docx`,
+            mimeType: DOCX_MIME,
+            parents: [folderId],
+          },
+          docxBuffer,
+          DOCX_MIME,
+        ),
+      )
+    : Promise.resolve({ file: null, error: null });
+  const googleDocsUpload =
+    options.exportGoogleDocs || options.exportPdf
+      ? captureUpload(
+          createDriveFile(
+            drive,
+            {
+              name: fileBaseName,
+              mimeType: GOOGLE_DOCS_MIME,
+              parents: [folderId],
+            },
+            docxBuffer,
+            DOCX_MIME,
+          ),
+        )
+      : Promise.resolve({ file: null, error: null });
+
+  const googleDocsResult = await googleDocsUpload;
+  if (googleDocsResult.error !== null) {
+    await docxUpload;
+    throw googleDocsResult.error;
+  }
+
+  const googleDocsFile = googleDocsResult.file;
   let googleDocId: string | undefined;
-
-  if (options.exportDocx) {
-    const file = await createDriveFile(drive, {
-      name: `${fileBaseName}.docx`,
-      mimeType: DOCX_MIME,
-      parents: [folderId],
-    }, docxBuffer, DOCX_MIME);
-    links.docxUrl = getWebViewLink(file);
+  if (googleDocsFile) {
+    if (!googleDocsFile.id) {
+      await docxUpload;
+      throw new Error("Google Drive did not return the Google Docs file ID.");
+    }
+    googleDocId = googleDocsFile.id;
+    if (options.exportGoogleDocs) links.gdocsUrl = getWebViewLink(googleDocsFile);
   }
 
-  if (options.exportGoogleDocs || options.exportPdf) {
-    const file = await createDriveFile(
-      drive,
-      {
-        name: fileBaseName,
-        mimeType: GOOGLE_DOCS_MIME,
-        parents: [folderId],
-      },
-      docxBuffer,
-      DOCX_MIME,
-    );
-    if (!file.id) throw new Error("Google Drive did not return the Google Docs file ID.");
-    googleDocId = file.id;
-    if (options.exportGoogleDocs) links.gdocsUrl = getWebViewLink(file);
-  }
+  const pdfUpload =
+    options.exportPdf && googleDocId
+      ? uploadPdfExport(drive, googleDocId, fileBaseName, folderId)
+      : Promise.resolve(null);
+  const [docxResult, pdfFile] = await Promise.all([docxUpload, pdfUpload]);
+
+  if (docxResult.error !== null) throw docxResult.error;
+  if (docxResult.file) links.docxUrl = getWebViewLink(docxResult.file);
 
   if (options.exportPdf) {
-    if (!googleDocId) throw new Error("Google Docs conversion did not return a file ID.");
-    const exported = await drive.files.export(
-      { fileId: googleDocId, mimeType: PDF_MIME },
-      { responseType: "arraybuffer" },
-    );
-    const pdfBuffer = Buffer.from(exported.data as ArrayBuffer);
-    const file = await createDriveFile(
-      drive,
-      {
-        name: `${fileBaseName}.pdf`,
-        mimeType: PDF_MIME,
-        parents: [folderId],
-      },
-      pdfBuffer,
-      PDF_MIME,
-    );
-    links.pdfUrl = getWebViewLink(file);
+    if (!googleDocId || !pdfFile) {
+      throw new Error("Google Docs conversion did not produce a PDF file.");
+    }
+    links.pdfUrl = getWebViewLink(pdfFile);
 
     if (!options.exportGoogleDocs) {
       await drive.files.delete({ fileId: googleDocId });
@@ -80,6 +97,38 @@ export async function uploadExamOutputs(
   }
 
   return links;
+}
+
+async function uploadPdfExport(
+  drive: drive_v3.Drive,
+  googleDocId: string,
+  fileBaseName: string,
+  folderId: string,
+): Promise<drive_v3.Schema$File> {
+  const exported = await drive.files.export(
+    { fileId: googleDocId, mimeType: PDF_MIME },
+    { responseType: "arraybuffer" },
+  );
+  const pdfBuffer = Buffer.from(exported.data as ArrayBuffer);
+  return createDriveFile(
+    drive,
+    {
+      name: `${fileBaseName}.pdf`,
+      mimeType: PDF_MIME,
+      parents: [folderId],
+    },
+    pdfBuffer,
+    PDF_MIME,
+  );
+}
+
+function captureUpload(
+  upload: Promise<drive_v3.Schema$File>,
+): Promise<{ file: drive_v3.Schema$File | null; error: unknown | null }> {
+  return upload.then(
+    (file) => ({ file, error: null }),
+    (error: unknown) => ({ file: null, error }),
+  );
 }
 
 function createDriveClient(): drive_v3.Drive {

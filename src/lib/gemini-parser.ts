@@ -2,7 +2,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import type { ParsedExam } from "@/lib/types";
 
 const extractionInstructions = `
-Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya JSON yang sesuai skema.
+Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya compact JSON sesuai skema, tanpa Markdown atau whitespace berlebihan.
 1. Abaikan dan buang total seluruh header/kop surat berulang di bagian atas setiap halaman (termasuk nama lembaga, label seperti "PAKET 2", dan teks sejenis), footer berulang di bagian bawah halaman, nomor halaman, serta watermark.
 2. Abaikan dan buang teks watermark diagonal atau berulang di tengah halaman, terutama URL promosi seperti "www.ruangparabintang.com" atau URL serupa; jangan pernah menganggap teks semacam itu sebagai isi soal.
 3. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda.
@@ -11,8 +11,10 @@ Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya JSON yang sesuai skem
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
-const fallbackModels = ["gemini-2.5-pro", "gemini-3.0-flash"];
-const retryDelaysMs = [2_000, 4_000];
+const fallbackModels = ["gemini-3.0-flash", "gemini-2.0-flash"];
+const retryDelayMs = 1_000;
+const requestTimeoutMs = 22_000;
+const totalRequestBudgetMs = 28_000;
 
 const responseSchema = {
   type: Type.OBJECT,
@@ -79,14 +81,22 @@ async function generateWithFallback(ai: GoogleGenAI, pdf: Buffer) {
   const primaryModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const models = [...new Set([primaryModel, ...fallbackModels])];
   const attemptedModels: string[] = [];
-  let lastError: unknown;
+  const deadline = Date.now() + totalRequestBudgetMs;
+  const encodedPdf = pdf.toString("base64");
+  let lastError: unknown = new Error("No Gemini model request completed.");
+  let primaryRetryUsed = false;
 
   for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
     const model = models[modelIndex];
-    const retryCount = modelIndex === 0 ? retryDelaysMs.length : 0;
-
-    for (let attempt = 0; attempt <= retryCount; attempt += 1) {
+    while (Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const timeout = Math.min(requestTimeoutMs, remaining);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeout);
       attemptedModels.push(model);
+      let shouldRetryPrimary = false;
+
       try {
         return await ai.models.generateContent({
           model,
@@ -94,7 +104,7 @@ async function generateWithFallback(ai: GoogleGenAI, pdf: Buffer) {
             {
               inlineData: {
                 mimeType: "application/pdf",
-                data: pdf.toString("base64"),
+                data: encodedPdf,
               },
             },
             { text: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema." },
@@ -103,16 +113,31 @@ async function generateWithFallback(ai: GoogleGenAI, pdf: Buffer) {
             systemInstruction: extractionInstructions,
             responseMimeType: "application/json",
             responseSchema,
+            httpOptions: {
+              timeout,
+              retryOptions: { attempts: 1 },
+            },
+            abortSignal: controller.signal,
           },
         });
       } catch (error) {
         lastError = error;
+        if (controller.signal.aborted) break;
         if (!isTemporaryGeminiError(error)) throw error;
 
-        if (attempt < retryCount) {
-          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        if (modelIndex === 0 && !primaryRetryUsed) {
+          primaryRetryUsed = true;
+          shouldRetryPrimary = Date.now() + retryDelayMs < deadline;
         }
+      } finally {
+        clearTimeout(timeoutId);
       }
+
+      if (shouldRetryPrimary) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        continue;
+      }
+      break;
     }
   }
 
@@ -120,6 +145,7 @@ async function generateWithFallback(ai: GoogleGenAI, pdf: Buffer) {
   const details = getErrorMessage(lastError);
   throw new Error(
     `Gemini extraction failed after trying models ${attemptedModels.join(" -> ")}. ` +
+      `The total request budget was ${totalRequestBudgetMs}ms. ` +
       `Last API error${status ? ` (${status})` : ""}: ${details}`,
   );
 }
