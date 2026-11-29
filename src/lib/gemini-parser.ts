@@ -3,10 +3,11 @@ import type { ParsedExam } from "@/lib/types";
 
 const extractionInstructions = `
 Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya JSON yang sesuai skema.
-1. Abaikan dan buang total seluruh header, footer, nomor halaman, watermark, dan kop surat dari PDF sumber.
-2. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda.
-3. Semua rumus matematika, satuan fisika berpangkat/simbol Yunani, serta rumus dan reaksi kimia (termasuk subscript/ion) wajib menjadi LaTeX standar di dalam $...$ (inline) atau $$...$$ (display).
-4. Jika soal merujuk pada gambar, grafik, atau diagram yang tidak dapat direpresentasikan sebagai teks, isi catatan_gambar dengan deskripsi singkat letak gambar untuk penyisipan manual.
+1. Abaikan dan buang total seluruh header/kop surat berulang di bagian atas setiap halaman (termasuk nama lembaga, label seperti "PAKET 2", dan teks sejenis), footer berulang di bagian bawah halaman, nomor halaman, serta watermark.
+2. Abaikan dan buang teks watermark diagonal atau berulang di tengah halaman, terutama URL promosi seperti "www.ruangparabintang.com" atau URL serupa; jangan pernah menganggap teks semacam itu sebagai isi soal.
+3. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda.
+4. Semua rumus matematika, satuan fisika berpangkat/simbol Yunani, serta rumus dan reaksi kimia (termasuk subscript/ion) wajib menjadi LaTeX standar di dalam $...$ (inline) atau $$...$$ (display).
+5. Jika soal merujuk pada gambar, grafik, atau diagram yang tidak dapat direpresentasikan sebagai teks, isi catatan_gambar dengan deskripsi singkat letak gambar untuk penyisipan manual.
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
@@ -54,7 +55,7 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
 
   const ai = new GoogleGenAI({ apiKey });
   const result = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
     contents: [
       {
         inlineData: {
