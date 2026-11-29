@@ -11,6 +11,7 @@ import {
   FileText,
   FlaskConical,
   LoaderCircle,
+  LogOut,
   RefreshCw,
   Sparkles,
   TriangleAlert,
@@ -24,6 +25,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ConversionHistory, DriveOutputLinks } from "@/lib/types";
+import { createClient } from "@/lib/supabase/client";
 
 type ConversionResult = {
   title: string;
@@ -66,7 +68,34 @@ export default function Dashboard({
   const [histories, setHistories] = useState(initialHistories);
   const [historyError, setHistoryError] = useState("");
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [userEmail, setUserEmail] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void createClient()
+      .auth.getUser()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setAuthError(`Tidak dapat memuat akun aktif: ${error.message}`);
+          return;
+        }
+        setUserEmail(data.user?.email ?? "");
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setAuthError(
+            error instanceof Error ? error.message : "Tidak dapat memuat akun aktif.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadHistories = useCallback(async () => {
     setIsLoadingHistory(true);
@@ -177,6 +206,19 @@ export default function Dashboard({
     }
   };
 
+  const logout = async () => {
+    setIsLoggingOut(true);
+    setAuthError("");
+    try {
+      const { error } = await createClient().auth.signOut();
+      if (error) throw error;
+      window.location.assign("/login");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Logout gagal.");
+      setIsLoggingOut(false);
+    }
+  };
+
   return (
     <main className="min-h-screen bg-canvas text-ink">
       <header className="border-b border-slate-200/80 bg-white">
@@ -190,11 +232,35 @@ export default function Dashboard({
               <span className="block text-xs text-muted">Exam Converter</span>
             </span>
           </a>
-          <div className="hidden items-center gap-2 rounded-full bg-teal/5 px-3 py-2 text-xs font-medium text-teal sm:flex">
-            <span className="h-2 w-2 rounded-full bg-teal" />
-            AI document workspace
+          <div className="flex items-center gap-3">
+            <div className="max-w-[42vw] text-right sm:max-w-64">
+              <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-muted sm:block">
+                Akun aktif
+              </span>
+              <span className="block truncate text-[10px] font-medium text-ink sm:text-xs">
+                {userEmail || "Memuat akun..."}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              disabled={isLoggingOut}
+              className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-muted transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60"
+            >
+              {isLoggingOut ? (
+                <LoaderCircle className="animate-spin" size={15} />
+              ) : (
+                <LogOut size={15} />
+              )}
+              <span className="hidden sm:inline">{isLoggingOut ? "Keluar..." : "Logout"}</span>
+            </button>
           </div>
         </div>
+        {authError && (
+          <p role="alert" className="mx-auto max-w-7xl px-5 pb-3 text-xs text-rose-700 sm:px-8">
+            {authError}
+          </p>
+        )}
       </header>
 
       <div className="mx-auto max-w-7xl px-5 pb-16 pt-9 sm:px-8 sm:pt-12">
