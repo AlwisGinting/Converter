@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildExamDocx } from "@/lib/docx-builder";
-import { extractExamFromPdf } from "@/lib/gemini-parser";
+import { extractExamFromPdf, getExamPdfPageCount } from "@/lib/gemini-parser";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
 import type { DriveOutputLinks, DriveOutputOptions, ParsedExam } from "@/lib/types";
@@ -34,10 +34,10 @@ export async function POST(request: Request): Promise<Response> {
 
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) {
-    return NextResponse.json({ error: "Choose a PDF file to convert." }, { status: 400 });
+    return NextResponse.json({ error: "Pilih file PDF yang tidak kosong untuk dikonversi." }, { status: 400 });
   }
   if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-    return NextResponse.json({ error: "Only PDF files are supported." }, { status: 415 });
+    return NextResponse.json({ error: "Hanya file PDF yang didukung." }, { status: 415 });
   }
 
   const columns = formData.get("columns");
@@ -65,6 +65,28 @@ export async function POST(request: Request): Promise<Response> {
   const titleOverride = formData.get("title");
   const title = typeof titleOverride === "string" ? titleOverride.trim() : "";
   const pdfBuffer = Buffer.from(await file.arrayBuffer());
+  let pageCount: number;
+  try {
+    pageCount = await getExamPdfPageCount(pdfBuffer);
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "PDF tidak dapat dibaca. Pastikan file tidak rusak atau terkunci.",
+      },
+      { status: 400 },
+    );
+  }
+  if (pageCount > 24) {
+    return NextResponse.json(
+      {
+        error: `PDF memiliki ${pageCount} halaman. Agar proses selesai dalam batas waktu, pecah file menjadi maksimal 24 halaman per unggahan.`,
+      },
+      { status: 413 },
+    );
+  }
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {

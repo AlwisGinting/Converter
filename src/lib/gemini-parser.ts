@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Type, type Model } from "@google/genai";
 import { PDFDocument } from "pdf-lib";
 import type { ParsedExam } from "@/lib/types";
 
@@ -13,10 +13,12 @@ Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan 
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
-const fallbackModels = ["gemini-2.5-flash-lite", "gemini-2.0-flash"];
+const fallbackModels = ["gemini-3.5-flash-lite", "gemini-3.0-flash"];
 const pageBatchSize = 4;
 const maxConcurrentBatches = 3;
+const maxPdfPages = 24;
 const requestTimeoutMs = 20_000;
+const discoveryTimeoutMs = 5_000;
 const totalExtractionBudgetMs = 45_000;
 
 const responseSchema = {
@@ -67,9 +69,18 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
 
   const ai = new GoogleGenAI({ apiKey });
   const deadline = Date.now() + totalExtractionBudgetMs;
-  const sourcePdf = await PDFDocument.load(pdf);
+  const sourcePdf = await loadPdf(pdf);
+  const pageCount = sourcePdf.getPageCount();
+  if (pageCount > maxPdfPages) {
+    throw new Error(
+      `PDF memiliki ${pageCount} halaman. Demi menjaga proses tetap selesai, unggah maksimal 24 halaman per file.`,
+    );
+  }
+  const discoverModel = createModelDiscovery(apiKey, deadline);
   if (sourcePdf.getPageCount() <= pageBatchSize) {
-    return extractExamChunk(pdf, ai, deadline);
+    return ensureQuestionsDetected(
+      await extractExamChunk(pdf, ai, deadline, discoverModel),
+    );
   }
 
   const chunks = await splitPdfIntoChunks(sourcePdf);
@@ -82,7 +93,7 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
         const index = nextChunkIndex;
         nextChunkIndex += 1;
         if (index >= chunks.length) return;
-        exams[index] = await extractExamChunk(chunks[index], ai, deadline);
+        exams[index] = await extractExamChunk(chunks[index], ai, deadline, discoverModel);
       }
     },
   );
@@ -92,31 +103,39 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
   );
   if (failure) throw failure.reason;
 
-  return mergeChunkExams(exams);
+  return ensureQuestionsDetected(mergeChunkExams(exams));
+}
+
+export async function getExamPdfPageCount(pdf: Buffer): Promise<number> {
+  const document = await loadPdf(pdf);
+  return document.getPageCount();
+}
+
+async function loadPdf(pdf: Buffer): Promise<PDFDocument> {
+  if (pdf.length === 0) throw new Error("File PDF kosong.");
+  try {
+    const document = await PDFDocument.load(pdf, { ignoreEncryption: false });
+    if (document.getPageCount() === 0) {
+      throw new Error("PDF tidak memiliki halaman.");
+    }
+    return document;
+  } catch (error) {
+    const message = getErrorMessage(error);
+    if (/encrypt|password/i.test(message)) {
+      throw new Error("PDF terkunci atau dilindungi kata sandi. Buka kunci PDF lalu unggah kembali.");
+    }
+    if (/PDF tidak memiliki halaman/.test(message)) throw error;
+    throw new Error(`PDF tidak dapat dibaca. Pastikan file PDF tidak rusak. ${message}`);
+  }
 }
 
 async function extractExamChunk(
   pdf: Buffer,
   ai: GoogleGenAI,
   deadline: number,
+  discoverModel: () => Promise<string | undefined>,
 ): Promise<ParsedExam> {
-  const result = await generateWithFallback(ai, pdf, deadline);
-  const text = result.text;
-  if (!text) throw new Error("Gemini returned an empty extraction response.");
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(sanitizeGeminiJson(text));
-  } catch (error) {
-    throw new Error(
-      `Gemini returned invalid JSON for an exam page batch: ${getErrorMessage(error)}`,
-    );
-  }
-
-  if (!isParsedExam(parsed)) {
-    throw new Error("Gemini response does not match the expected exam schema.");
-  }
-  return addQuestionDefaults(parsed);
+  return generateWithFallback(ai, pdf, deadline, discoverModel);
 }
 
 async function splitPdfIntoChunks(sourcePdf: PDFDocument): Promise<Buffer[]> {
@@ -214,6 +233,15 @@ function addQuestionDefaults(exam: ParsedExam): ParsedExam {
   };
 }
 
+function ensureQuestionsDetected(exam: ParsedExam): ParsedExam {
+  if (exam.pilihan_ganda.length === 0 && exam.essay.length === 0) {
+    throw new Error(
+      "Tidak ada teks soal yang terbaca. PDF mungkin berupa hasil scan buram atau tidak memuat soal yang dapat diekstrak.",
+    );
+  }
+  return exam;
+}
+
 function sanitizeGeminiJson(text: string): string {
   const trimmed = text.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
@@ -278,111 +306,298 @@ function removeTrailingCommas(json: string): string {
   return result;
 }
 
-async function generateWithFallback(ai: GoogleGenAI, pdf: Buffer, deadline: number) {
+class GeminiOutputError extends Error {}
+
+function parseExamResponse(text: string): ParsedExam {
+  if (!text.trim()) {
+    throw new GeminiOutputError("Model Gemini mengembalikan respons kosong.");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(sanitizeGeminiJson(text));
+  } catch (error) {
+    throw new GeminiOutputError(
+      `JSON hasil ekstraksi tidak valid atau terpotong: ${getErrorMessage(error)}`,
+    );
+  }
+
+  if (!isParsedExam(parsed)) {
+    throw new GeminiOutputError(
+      "Struktur JSON hasil Gemini tidak sesuai skema soal yang diharapkan.",
+    );
+  }
+  return addQuestionDefaults(parsed);
+}
+
+function createModelDiscovery(
+  apiKey: string,
+  deadline: number,
+): () => Promise<string | undefined> {
+  let discovery: Promise<string | undefined> | undefined;
+  return () => {
+    if (!discovery) discovery = discoverAvailableFlashModel(apiKey, deadline);
+    return discovery;
+  };
+}
+
+async function discoverAvailableFlashModel(
+  apiKey: string,
+  deadline: number,
+): Promise<string | undefined> {
+  const timeout = Math.min(discoveryTimeoutMs, deadline - Date.now());
+  if (timeout <= 0) return undefined;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  try {
+    const pager = await new GoogleGenAI({ apiKey }).models.list({
+      config: {
+        pageSize: 100,
+        httpOptions: { timeout, retryOptions: { attempts: 1 } },
+        abortSignal: controller.signal,
+      },
+    });
+    const availableModels: Model[] = [];
+    for await (const model of pager) {
+      availableModels.push(model);
+      if (availableModels.length >= 100) break;
+    }
+
+    const selected = availableModels
+      .filter(isEligibleFlashModel)
+      .sort(compareModelRecency)[0];
+    return selected?.name?.replace(/^models\//, "");
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function isEligibleFlashModel(model: Model): boolean {
+  const name = model.name?.toLowerCase() ?? "";
+  const supportedActions = model.supportedActions ?? [];
+  return (
+    name.includes("flash") &&
+    !/(vision|embedding|tts|image)/i.test(name) &&
+    supportedActions.some((action) => action.toLowerCase() === "generatecontent")
+  );
+}
+
+function compareModelRecency(first: Model, second: Model): number {
+  const firstVersion = getModelVersion(first);
+  const secondVersion = getModelVersion(second);
+  for (let index = 0; index < Math.max(firstVersion.length, secondVersion.length); index += 1) {
+    const difference = (secondVersion[index] ?? 0) - (firstVersion[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+
+  const firstDate = getModelReleaseDate(first);
+  const secondDate = getModelReleaseDate(second);
+  if (firstDate !== secondDate) return secondDate.localeCompare(firstDate);
+  return (second.version ?? "").localeCompare(first.version ?? "", undefined, {
+    numeric: true,
+  });
+}
+
+function getModelVersion(model: Model): number[] {
+  const match = model.name?.match(/gemini-(\d+(?:\.\d+)+)/i);
+  return match ? match[1].split(".").map(Number) : [];
+}
+
+function getModelReleaseDate(model: Model): string {
+  const match = `${model.name ?? ""} ${model.version ?? ""}`.match(
+    /(20\d{2})[-.]?(\d{2})[-.]?(\d{2})/,
+  );
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : "";
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  pdf: Buffer,
+  deadline: number,
+  discoverModel: () => Promise<string | undefined>,
+): Promise<ParsedExam> {
   const primaryModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const models = [...new Set([primaryModel, ...fallbackModels])];
   const attemptedModels: string[] = [];
   const encodedPdf = pdf.toString("base64");
   let lastError: unknown = new Error("No Gemini model request completed.");
+  let allStaticModelsNotFound = true;
 
-  for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
-    const model = models[modelIndex];
-    while (Date.now() < deadline) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
-      const timeout = Math.min(requestTimeoutMs, remaining);
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeout);
-      attemptedModels.push(model);
-
-      try {
-        return await ai.models.generateContent({
-          model,
-          contents: [
-            {
-              inlineData: {
-                mimeType: "application/pdf",
-                data: encodedPdf,
-              },
-            },
-            { text: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema." },
-          ],
-          config: {
-            systemInstruction: extractionInstructions,
-            responseMimeType: "application/json",
-            responseSchema,
-            thinkingConfig: { thinkingBudget: 0 },
-            httpOptions: {
-              timeout,
-              retryOptions: { attempts: 1 },
-            },
-            abortSignal: controller.signal,
-          },
-        });
-      } catch (error) {
-        lastError = error;
-        if (!controller.signal.aborted && !isFallbackError(error)) throw error;
-      } finally {
-        clearTimeout(timeoutId);
+  for (const model of models) {
+    if (Date.now() >= deadline) break;
+    attemptedModels.push(model);
+    try {
+      return await requestAndParseModel(ai, model, encodedPdf, deadline);
+    } catch (error) {
+      lastError = error;
+      if (error instanceof GeminiOutputError) {
+        allStaticModelsNotFound = false;
+        continue;
       }
-      break;
+      const status = getGeminiStatus(error);
+      if (status !== 404 || !isRetryableGeminiError(error)) {
+        allStaticModelsNotFound = false;
+      }
+      if (!isRetryableGeminiError(error)) throw error;
+    }
+  }
+
+  if (
+    allStaticModelsNotFound &&
+    attemptedModels.length === models.length &&
+    Date.now() < deadline
+  ) {
+    try {
+      const discoveredModel = await discoverModel();
+      if (discoveredModel && !attemptedModels.includes(discoveredModel)) {
+        attemptedModels.push(discoveredModel);
+        return await requestAndParseModel(ai, discoveredModel, encodedPdf, deadline);
+      }
+      if (!discoveredModel) {
+        lastError = new Error("Tidak ditemukan model Gemini Flash yang mendukung generateContent.");
+      }
+    } catch (error) {
+      lastError = error;
     }
   }
 
   const status = getGeminiStatus(lastError);
   const details = getErrorMessage(lastError);
   throw new Error(
-    `Gemini extraction failed after trying models ${attemptedModels.join(" -> ")}. ` +
-      `The shared extraction budget was ${totalExtractionBudgetMs}ms. ` +
-      `Last API error${status ? ` (${status})` : ""}: ${details}`,
+    `Ekstraksi Gemini gagal setelah mencoba model ${attemptedModels.join(" -> ") || "yang tersedia"}. ` +
+      `Batas waktu ekstraksi ${totalExtractionBudgetMs} ms. ` +
+      `Error terakhir${status ? ` (${status})` : ""}: ${details}`,
   );
 }
 
-function isFallbackError(error: unknown): boolean {
+async function requestAndParseModel(
+  ai: GoogleGenAI,
+  model: string,
+  encodedPdf: string,
+  deadline: number,
+): Promise<ParsedExam> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error("Waktu ekstraksi PDF telah habis.");
+  const timeout = Math.min(requestTimeoutMs, remaining);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  try {
+    const result = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          inlineData: {
+            mimeType: "application/pdf",
+            data: encodedPdf,
+          },
+        },
+        { text: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema." },
+      ],
+      config: {
+        systemInstruction: extractionInstructions,
+        responseMimeType: "application/json",
+        responseSchema,
+        maxOutputTokens: 8192,
+        thinkingConfig: { thinkingBudget: 0 },
+        httpOptions: {
+          timeout,
+          retryOptions: { attempts: 1 },
+        },
+        abortSignal: controller.signal,
+      },
+    });
+    return parseExamResponse(result.text ?? "");
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function isRetryableGeminiError(error: unknown): boolean {
   const status = getGeminiStatus(error);
-  if (status === 429 || status === 503 || status === 504) return true;
-  if (!error || typeof error !== "object") return false;
-  const record = error as Record<string, unknown>;
-  const name = typeof record.name === "string" ? record.name : "";
-  const message = typeof record.message === "string" ? record.message : "";
+  if ([404, 429, 500, 503, 504].includes(status ?? 0)) return true;
+  const details = getNestedErrorText(error);
   return (
-    name === "AbortError" ||
-    name === "TimeoutError" ||
-    /\b(timeout|timed out|deadline exceeded)\b/i.test(message)
+    /\b(AbortError|TimeoutError|ECONNRESET)\b/i.test(details) ||
+    /\b(fetch failed|network error|timeout|timed out|deadline exceeded)\b/i.test(details)
   );
 }
 
 function getGeminiStatus(error: unknown): number | undefined {
-  if (!error || typeof error !== "object") {
-    return parseStatus(error);
-  }
+  const pending: Array<{ value: unknown; depth: number }> = [{ value: error, depth: 0 }];
+  const visited = new Set<object>();
+  while (pending.length > 0) {
+    const current = pending.shift();
+    if (!current || current.depth > 4 || !current.value) continue;
+    if (typeof current.value !== "object") {
+      const status = parseStatus(current.value);
+      if (status !== undefined) return status;
+      continue;
+    }
 
-  const record = error as Record<string, unknown>;
-  const response =
-    record.response && typeof record.response === "object"
-      ? (record.response as Record<string, unknown>)
-      : undefined;
-  for (const candidate of [
-    record.status,
-    record.statusCode,
-    record.code,
-    response?.status,
-  ]) {
-    const status = parseStatus(candidate);
-    if (status !== undefined) return status;
+    const record = current.value as Record<string, unknown>;
+    if (visited.has(record)) continue;
+    visited.add(record);
+    if (Array.isArray(current.value)) {
+      for (const item of current.value) {
+        pending.push({ value: item, depth: current.depth + 1 });
+      }
+      continue;
+    }
+    for (const key of ["status", "statusCode", "code", "message", "reason"]) {
+      const status = parseStatus(record[key]);
+      if (status !== undefined) return status;
+    }
+    for (const key of ["response", "data", "error", "errors", "cause"]) {
+      if (record[key]) pending.push({ value: record[key], depth: current.depth + 1 });
+    }
   }
-
-  return parseStatus(record.message);
+  return undefined;
 }
 
 function parseStatus(value: unknown): number | undefined {
-  if (typeof value === "number" && [429, 503, 504].includes(value)) return value;
+  if (typeof value === "number" && [404, 429, 500, 503, 504].includes(value)) return value;
   if (typeof value !== "string") return undefined;
+  if (value.toUpperCase().includes("NOT_FOUND")) return 404;
+  if (value.toUpperCase().includes("INTERNAL")) return 500;
   if (value.toUpperCase().includes("DEADLINE_EXCEEDED")) return 504;
   if (value.toUpperCase().includes("UNAVAILABLE")) return 503;
   if (value.toUpperCase().includes("RESOURCE_EXHAUSTED")) return 429;
-  const match = value.match(/\b(429|503|504)\b/);
+  const match = value.match(/\b(404|429|500|503|504)\b/);
   return match ? Number(match[1]) : undefined;
+}
+
+function getNestedErrorText(error: unknown): string {
+  const details: string[] = [];
+  const pending: Array<{ value: unknown; depth: number }> = [{ value: error, depth: 0 }];
+  const visited = new Set<object>();
+  while (pending.length > 0) {
+    const current = pending.shift();
+    if (!current || current.depth > 4 || !current.value) continue;
+    if (typeof current.value === "string" || typeof current.value === "number") {
+      details.push(String(current.value));
+      continue;
+    }
+    if (typeof current.value !== "object") continue;
+    const record = current.value as Record<string, unknown>;
+    if (visited.has(record)) continue;
+    visited.add(record);
+    if (Array.isArray(current.value)) {
+      for (const item of current.value) {
+        pending.push({ value: item, depth: current.depth + 1 });
+      }
+      continue;
+    }
+    for (const key of ["name", "code", "status", "message", "reason"]) {
+      if (typeof record[key] === "string" || typeof record[key] === "number") {
+        details.push(String(record[key]));
+      }
+    }
+    for (const key of ["response", "data", "error", "errors", "cause"]) {
+      if (record[key]) pending.push({ value: record[key], depth: current.depth + 1 });
+    }
+  }
+  return details.join(" ");
 }
 
 function getErrorMessage(error: unknown): string {

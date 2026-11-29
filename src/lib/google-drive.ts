@@ -15,6 +15,19 @@ export async function uploadExamOutputs(
   fileBaseName: string,
   options: DriveOutputOptions,
 ): Promise<DriveOutputLinks> {
+  const safeBaseName = sanitizeDriveFileName(fileBaseName);
+  try {
+    return await uploadExamOutputsToDrive(docxBuffer, safeBaseName, options);
+  } catch (error) {
+    throw new Error(getUserFriendlyDriveError(error));
+  }
+}
+
+async function uploadExamOutputsToDrive(
+  docxBuffer: Buffer,
+  fileBaseName: string,
+  options: DriveOutputOptions,
+): Promise<DriveOutputLinks> {
   if (!options.exportDocx && !options.exportGoogleDocs && !options.exportPdf) {
     throw new Error("Select at least one output format.");
   }
@@ -167,4 +180,64 @@ function getWebViewLink(file: drive_v3.Schema$File): string {
   if (file.webViewLink) return file.webViewLink;
   if (file.id) return `https://drive.google.com/file/d/${file.id}/view`;
   throw new Error("Google Drive did not return a link or file ID.");
+}
+
+function sanitizeDriveFileName(fileName: string): string {
+  return (
+    fileName
+      .replace(/[\/\\:*?"<>|\u0000-\u001f]/g, "")
+      .replace(/[. ]+$/g, "")
+      .trim()
+      .slice(0, 120) || "NusaDoc Exam"
+  );
+}
+
+function getUserFriendlyDriveError(error: unknown): string {
+  const details = collectDriveErrorText(error).join(" ");
+  if (/storagequotaexceeded|storage quota|quota exceeded/i.test(details)) {
+    return "Kuota Google Drive telah habis. DOCX tetap tersedia untuk diunduh langsung.";
+  }
+  if (/\binvalid_grant\b/i.test(details)) {
+    return "Autentikasi Service Account Google gagal. Minta administrator memeriksa kredensial Google Drive.";
+  }
+  if (/\bnotfound\b|not found|404/i.test(details)) {
+    return "Folder Google Drive tidak ditemukan atau belum dibagikan ke Service Account. Periksa GOOGLE_DRIVE_FOLDER_ID dan izinnya.";
+  }
+  if (/permission|forbidden|403/i.test(details)) {
+    return "Service Account tidak memiliki izin untuk menyimpan file di folder Google Drive.";
+  }
+  const message = error instanceof Error ? error.message : "";
+  return message
+    ? `Google Drive gagal menyimpan file: ${message}`
+    : "Google Drive gagal menyimpan file. DOCX tetap tersedia untuk diunduh langsung.";
+}
+
+function collectDriveErrorText(error: unknown): string[] {
+  const texts: string[] = [];
+  const visited = new Set<object>();
+  const visit = (value: unknown, depth: number) => {
+    if (!value || depth > 4) return;
+    if (typeof value === "string" || typeof value === "number") {
+      texts.push(String(value));
+      return;
+    }
+    if (typeof value !== "object" || visited.has(value)) return;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+
+    const record = value as Record<string, unknown>;
+    for (const key of ["code", "status", "message", "reason", "error_description"]) {
+      if (typeof record[key] === "string" || typeof record[key] === "number") {
+        texts.push(String(record[key]));
+      }
+    }
+    for (const key of ["response", "data", "error", "errors", "cause"]) {
+      visit(record[key], depth + 1);
+    }
+  };
+  visit(error, 0);
+  return texts;
 }
