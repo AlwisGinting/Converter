@@ -19,9 +19,9 @@ Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 const pageBatchSize = 2;
 const maxConcurrentBatches = 4;
 const maxPdfPages = 24;
-const requestTimeoutMs = 35_000;
+const requestTimeoutMs = 18_000;
 const discoveryTimeoutMs = 5_000;
-const totalExtractionBudgetMs = 52_000;
+const totalExtractionBudgetMs = 50_000;
 const maxModelsPerBatch = 3;
 const modelListCacheTtlMs = 10 * 60 * 1000;
 
@@ -549,11 +549,14 @@ function compareFlashPriority(first: Model, second: Model): number {
 }
 
 function getFlashPriority(name: string): number {
-  if (/^gemini-3(?:\.|-)/.test(name)) return 0;
-  if (/^gemini-2\.5-flash(?:-\d{3})?$/.test(name)) return 1;
-  if (name === "gemini-flash-latest") return 2;
-  if (/^gemini-2\.0-flash(?:-\d{3})?$/.test(name)) return 3;
-  return 4;
+  if (/^gemini-3\.5-flash-lite(?:-\d{3})?$/.test(name)) return 0;
+  if (/^gemini-2\.5-flash-lite(?:-\d{3})?$/.test(name)) return 1;
+  if (/^gemini-2\.5-flash(?:-\d{3})?$/.test(name)) return 2;
+  if (/^gemini-3\.8-flash(?:-\d{3})?$/.test(name)) return 3;
+  if (/^gemini-3\.0-flash(?:-\d{3})?$/.test(name)) return 4;
+  if (name === "gemini-flash-latest") return 5;
+  if (/^gemini-2\.0-flash(?:-\d{3})?$/.test(name)) return 6;
+  return 7;
 }
 
 function compareModelRecency(first: Model, second: Model): number {

@@ -18,11 +18,11 @@ export async function cropQuestionImages<T extends ExamQuestion>(
   pdfBuffer: Buffer,
   questions: T[],
 ): Promise<T[]> {
-  const result = questions.slice();
   const requests = questions.flatMap((question, index) =>
     question.gambar_bbox ? [{ index, box: question.gambar_bbox }] : [],
   );
-  if (requests.length === 0) return result;
+  if (requests.length === 0) return questions;
+  const result = questions.slice();
 
   let loadingTask: PDFDocumentLoadingTask | undefined;
   try {
