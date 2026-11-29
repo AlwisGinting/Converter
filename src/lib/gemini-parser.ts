@@ -11,6 +11,9 @@ Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya JSON yang sesuai skem
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
+const fallbackModels = ["gemini-2.5-pro", "gemini-3.0-flash"];
+const retryDelaysMs = [2_000, 4_000];
+
 const responseSchema = {
   type: Type.OBJECT,
   properties: {
@@ -54,23 +57,7 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
   if (!apiKey) throw new Error("GEMINI_API_KEY is not configured.");
 
   const ai = new GoogleGenAI({ apiKey });
-  const result = await ai.models.generateContent({
-    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
-    contents: [
-      {
-        inlineData: {
-          mimeType: "application/pdf",
-          data: pdf.toString("base64"),
-        },
-      },
-      { text: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema." },
-    ],
-    config: {
-      systemInstruction: extractionInstructions,
-      responseMimeType: "application/json",
-      responseSchema,
-    },
-  });
+  const result = await generateWithFallback(ai, pdf);
 
   const text = result.text;
   if (!text) throw new Error("Gemini returned an empty extraction response.");
@@ -86,6 +73,105 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
     throw new Error("Gemini response does not match the expected exam schema.");
   }
   return parsed;
+}
+
+async function generateWithFallback(ai: GoogleGenAI, pdf: Buffer) {
+  const primaryModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+  const models = [...new Set([primaryModel, ...fallbackModels])];
+  const attemptedModels: string[] = [];
+  let lastError: unknown;
+
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
+    const model = models[modelIndex];
+    const retryCount = modelIndex === 0 ? retryDelaysMs.length : 0;
+
+    for (let attempt = 0; attempt <= retryCount; attempt += 1) {
+      attemptedModels.push(model);
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents: [
+            {
+              inlineData: {
+                mimeType: "application/pdf",
+                data: pdf.toString("base64"),
+              },
+            },
+            { text: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema." },
+          ],
+          config: {
+            systemInstruction: extractionInstructions,
+            responseMimeType: "application/json",
+            responseSchema,
+          },
+        });
+      } catch (error) {
+        lastError = error;
+        if (!isTemporaryGeminiError(error)) throw error;
+
+        if (attempt < retryCount) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        }
+      }
+    }
+  }
+
+  const status = getGeminiStatus(lastError);
+  const details = getErrorMessage(lastError);
+  throw new Error(
+    `Gemini extraction failed after trying models ${attemptedModels.join(" -> ")}. ` +
+      `Last API error${status ? ` (${status})` : ""}: ${details}`,
+  );
+}
+
+function isTemporaryGeminiError(error: unknown): boolean {
+  const status = getGeminiStatus(error);
+  return status === 429 || status === 503;
+}
+
+function getGeminiStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") {
+    return parseStatus(error);
+  }
+
+  const record = error as Record<string, unknown>;
+  const response =
+    record.response && typeof record.response === "object"
+      ? (record.response as Record<string, unknown>)
+      : undefined;
+  for (const candidate of [
+    record.status,
+    record.statusCode,
+    record.code,
+    response?.status,
+  ]) {
+    const status = parseStatus(candidate);
+    if (status !== undefined) return status;
+  }
+
+  return parseStatus(record.message);
+}
+
+function parseStatus(value: unknown): number | undefined {
+  if (typeof value === "number" && (value === 429 || value === 503)) return value;
+  if (typeof value !== "string") return undefined;
+  if (value.toUpperCase().includes("UNAVAILABLE")) return 503;
+  if (value.toUpperCase().includes("RESOURCE_EXHAUSTED")) return 429;
+  const match = value.match(/\b(429|503)\b/);
+  return match ? Number(match[1]) : undefined;
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  return String(error);
 }
 
 function isParsedExam(value: unknown): value is ParsedExam {
