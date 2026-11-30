@@ -317,12 +317,8 @@ class ExamPdfWriter {
     const rightX = this.pageSize[0] - this.margin - rightWidth;
     const rightY = topY - 42;
     const logoBoxY = topY - logoBoxHeight;
-    const useEvenHeader =
-      this.templateAssets.evenAndOddHeaders && this.pageNumber % 2 === 0;
-    const logoX = useEvenHeader
-      ? this.pageSize[0] - this.margin - logoBoxWidth
-      : left;
-    const textX = useEvenHeader ? left : rightX;
+    const logoX = left;
+    const textX = rightX;
     const paleBlue = rgb(0.8627, 0.902, 0.9686);
     const gray = rgb(0.4196, 0.4471, 0.502);
     const shadow = rgb(0.898, 0.906, 0.922);
@@ -360,9 +356,7 @@ class ExamPdfWriter {
       rgb(1, 1, 1),
     );
 
-    const logo = useEvenHeader
-      ? this.templateAssets.evenLogo ?? this.templateAssets.logo
-      : this.templateAssets.logo;
+    const logo = this.templateAssets.logo ?? this.templateAssets.evenLogo;
     if (logo) {
       const maxWidth = logoBoxWidth - 8;
       const maxHeight = logoBoxHeight - 8;
@@ -425,7 +419,7 @@ class ExamPdfWriter {
     const x = this.margin;
     const width = this.pageSize[0] - this.margin * 2;
     const height = 36;
-    const topY = this.getFrameTopY() - 12;
+    const topY = this.getFrameTopY() - 9;
     const kopTopY = topY;
     const bottom = kopTopY - height;
     const contentWidth = this.pageSize[0] - this.margin * 2;
@@ -475,7 +469,7 @@ class ExamPdfWriter {
     );
 
     const kopBottomY = bottom;
-    const firstRuleY = kopBottomY - 5;
+    const firstRuleY = kopBottomY - 8;
     const secondRuleY = firstRuleY - 3;
     this.page.drawLine({
       start: { x, y: firstRuleY },
@@ -725,17 +719,6 @@ class ExamPdfWriter {
     const quoteX = left;
     const quoteY = 43;
     const quoteWidth = contentWidth;
-    const quoteHeight = 23;
-    drawRoundedRectangle(
-      this.page,
-      quoteX,
-      quoteY,
-      quoteWidth,
-      quoteHeight,
-      4,
-      rgb(0.42, 0.45, 0.5),
-      0.65,
-    );
     const quote =
       "Seseorang yang berhenti belajar adalah orang lanjut usia, meskipun umurnya masih remaja, " +
       "Seseorang yang tidak pernah berhenti belajar akan selamanya menjadi pemuda";

@@ -162,6 +162,7 @@ export async function buildExamDocx(
   }
 
   assertTemplatePartsPreserved(templateZip, outputZip);
+  disableEvenAndOddHeaders(outputZip);
   ensureActiveHeaderWatermarks(outputZip);
   const output = outputZip.generate({
     type: "nodebuffer",
@@ -750,6 +751,8 @@ function ensureActiveHeaderWatermarks(zip: PizZip): void {
     throw new Error("DOCX template is missing document header references.");
   }
 
+  const settingsXml = zip.file("word/settings.xml")?.asText() ?? "";
+  const evenAndOddHeaders = /<w:evenAndOddHeaders\b/.test(settingsXml);
   const relationshipTargets = new Map<string, string>();
   for (const relationship of relationshipsXml.match(/<Relationship\b[^>]*\/>/g) ?? []) {
     const id = relationship.match(/\bId="([^"]+)"/)?.[1];
@@ -762,6 +765,9 @@ function ensureActiveHeaderWatermarks(zip: PizZip): void {
   const activeHeaderParts = new Set<string>();
   for (const section of documentXml.match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g) ?? []) {
     for (const reference of section.match(/<w:headerReference\b[^>]*\/>/g) ?? []) {
+      const type = reference.match(/\bw:type="([^"]+)"/)?.[1] ?? "default";
+      if (type === "even" && !evenAndOddHeaders) continue;
+      if (type === "first" && !/<w:titlePg\b/.test(section)) continue;
       const relationshipId = reference.match(/\br:id="([^"]+)"/)?.[1];
       const target = relationshipId ? relationshipTargets.get(relationshipId) : undefined;
       if (target) {
@@ -807,6 +813,19 @@ function ensureActiveHeaderWatermarks(zip: PizZip): void {
     updatedHeader += watermarkParagraph;
     zip.file(partName, headerXml.replace(rootTag[0], updatedHeader));
   }
+}
+
+function disableEvenAndOddHeaders(zip: PizZip): void {
+  const settingsFile = zip.file("word/settings.xml");
+  if (!settingsFile) return;
+
+  const settingsXml = settingsFile
+    .asText()
+    .replace(
+      /<w:evenAndOddHeaders\b[^>]*\/>|<w:evenAndOddHeaders\b[^>]*>[\s\S]*?<\/w:evenAndOddHeaders>/g,
+      "",
+    );
+  zip.file("word/settings.xml", settingsXml);
 }
 
 function styledRuns(runs: string): string {
