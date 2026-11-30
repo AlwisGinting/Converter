@@ -1,11 +1,16 @@
-export function isAllowedEmail(email: string | null | undefined): boolean {
-  const configuredEmails = process.env.ALLOWED_EMAILS ?? "";
-  if (!configuredEmails.trim()) return true;
+const BUILT_IN_ALLOWED_EMAILS = new Set(["imamzhulkarnaen@nusa.id"]);
 
-  const allowedEmails = configuredEmails
+export function isAllowedEmail(email: string | null | undefined): boolean {
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (!normalizedEmail) return false;
+
+  const configuredEmails = (process.env.ALLOWED_EMAILS ?? "")
     .split(",")
     .map((address) => address.trim().toLowerCase())
     .filter(Boolean);
 
-  return Boolean(email && allowedEmails.includes(email.trim().toLowerCase()));
+  return (
+    BUILT_IN_ALLOWED_EMAILS.has(normalizedEmail) ||
+    configuredEmails.includes(normalizedEmail)
+  );
 }
