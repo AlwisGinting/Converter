@@ -3,7 +3,7 @@ import { buildExamDocx } from "@/lib/docx-builder";
 import { buildExamPdf } from "@/lib/pdf-builder";
 import { extractExamFromPdf, getExamPdfPageCount } from "@/lib/gemini-parser";
 import { cropQuestionImages } from "@/lib/image-cropper";
-import { uploadExamOutputs } from "@/lib/google-drive";
+import { getDriveAuthMode, uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
 import type {
   ConversionBatchResult,
@@ -360,39 +360,45 @@ async function buildAndSaveExam({
   let links: DriveOutputLinks = { docxUrl: null, gdocsUrl: null, pdfUrl: null };
   const hasDriveOutput =
     outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf;
+  const shouldSaveDriveOutputs = saveToGoogleDrive && hasDriveOutput;
+  const shouldExportPdfFromDrive =
+    downloadDirect &&
+    (shouldSaveDriveOutputs || getDriveAuthMode() === "oauth2");
   let docxBase64: ConversionDocumentResult["docxBase64"];
   let pdfBase64: ConversionDocumentResult["pdfBase64"];
   let driveFailed = false;
 
   if (downloadDirect) {
     docxBase64 = built.buffer.toString("base64");
-    const pdf = await buildExamPdf(exam, built.title, { columns, paperSize });
-    pdfBase64 = pdf.toString("base64");
   }
-  if (saveToGoogleDrive && (outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf)) {
+  if (shouldSaveDriveOutputs || shouldExportPdfFromDrive) {
     try {
-      links = await uploadExamOutputs(built.buffer, fileBaseName, outputOptions);
+      const driveResult = await uploadExamOutputs(
+        built.buffer,
+        fileBaseName,
+        shouldSaveDriveOutputs
+          ? outputOptions
+          : { exportDocx: false, exportGoogleDocs: false, exportPdf: false },
+        shouldExportPdfFromDrive,
+      );
+      links = driveResult.links;
+      if (driveResult.warning) warnings.push(driveResult.warning);
+      if (shouldExportPdfFromDrive && driveResult.exportedPdf) {
+        pdfBase64 = driveResult.exportedPdf.toString("base64");
+      }
     } catch (error) {
-      driveFailed = true;
+      driveFailed = shouldSaveDriveOutputs;
       warnings.push(
-        `Google Drive gagal menyimpan file: ${
+        `${shouldSaveDriveOutputs ? "Google Drive gagal menyimpan file" : "Ekspor PDF Google Drive gagal"}: ${
           error instanceof Error ? error.message : "kesalahan tidak diketahui"
         }`,
       );
       if (!docxBase64) docxBase64 = built.buffer.toString("base64");
-      if (!pdfBase64) {
-        try {
-          const pdf = await buildExamPdf(exam, built.title, { columns, paperSize });
-          pdfBase64 = pdf.toString("base64");
-        } catch (pdfError) {
-          warnings.push(
-            `PDF langsung tidak dapat dibuat: ${
-              pdfError instanceof Error ? pdfError.message : "kesalahan tidak diketahui"
-            }`,
-          );
-        }
-      }
     }
+  }
+  if (downloadDirect && !pdfBase64) {
+    const pdf = await buildExamPdf(exam, built.title, { columns, paperSize });
+    pdfBase64 = pdf.toString("base64");
   }
 
   try {
@@ -408,7 +414,7 @@ async function buildAndSaveExam({
       total_essay: exam.essay.length,
       status: driveFailed
         ? "drive_failed"
-        : saveToGoogleDrive && hasDriveOutput
+        : shouldSaveDriveOutputs
           ? "success"
           : "download_direct",
     });

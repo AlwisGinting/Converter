@@ -38,6 +38,7 @@ export async function buildExamDocx(
   const title = sanitizeXmlText(
     options.title?.trim() || safeExam.judul_dokumen.trim() || "Soal Ujian",
   );
+  const templateZip = new PizZip(templateBuffer);
   const zip = new PizZip(templateBuffer);
   const documentXmlFile = zip.file("word/document.xml");
   if (!documentXmlFile) {
@@ -45,57 +46,65 @@ export async function buildExamDocx(
   }
   const templateDocumentXml = documentXmlFile.asText();
   const hasQuestionLoop = /\{#\s*(pilihan_ganda|questions)\s*\}/i.test(templateDocumentXml);
-  const normalizedDocumentXml = ensureDrawingNamespaces(
-    templateDocumentXml.replace(/JUDUL FILE/gi, escapeXml(title)),
+  const templateTagPattern = /\{[#/@^]?\s*[A-Za-z_][\w.]*\s*\}/;
+  const hasTemplateTags = Object.keys(zip.files).some((partName) => {
+    if (!/^word\/(?:document|header[^/]*|footer[^/]*)\.xml$/i.test(partName)) {
+      return false;
+    }
+    return templateTagPattern.test(zip.file(partName)?.asText() ?? "");
+  });
+  let normalizedDocumentXml = templateDocumentXml.replace(
+    /JUDUL FILE/gi,
+    escapeXml(title),
   );
-  zip.file("word/document.xml", normalizedDocumentXml);
-  for (const partName of Object.keys(zip.files)) {
-    if (!/^word\/header[^/]*\.xml$/i.test(partName)) continue;
-    const header = zip.file(partName);
-    if (!header) continue;
-    zip.file(partName, header.asText().replace(/JUDUL FILE/gi, escapeXml(title)));
-  }
   const imageDrawings = registerQuestionImages(
     zip,
     safeExam,
     options.columns,
     normalizedDocumentXml,
   );
+  if (imageDrawings.size > 0) {
+    normalizedDocumentXml = ensureDrawingNamespaces(normalizedDocumentXml);
+  }
+  zip.file("word/document.xml", normalizedDocumentXml);
   const passageTracker = { previous: "" };
   const questionsXml = buildMultipleChoiceXml(safeExam, passageTracker, imageDrawings);
   const essayXml = buildEssayXml(safeExam, passageTracker, imageDrawings);
   const answerKeyXml = buildAnswerKeyXml(safeExam.kunci_jawaban ?? []);
 
-  let document: Docxtemplater;
-  try {
-    document = new Docxtemplater(zip, {
-      paragraphLoop: true,
-      linebreaks: true,
-      nullGetter: () => "",
-    });
+  let outputZip = zip;
+  if (hasTemplateTags) {
+    let document: Docxtemplater;
+    try {
+      document = new Docxtemplater(zip, {
+        paragraphLoop: true,
+        linebreaks: true,
+        nullGetter: () => "",
+      });
 
-    document.render({
-      documentTitle: title,
-      judul_dokumen: title,
-      subject: safeExam.mata_pelajaran,
-      conversionDate: new Intl.DateTimeFormat("id-ID", {
-        dateStyle: "long",
-      }).format(new Date()),
-      pilihan_ganda: safeExam.pilihan_ganda,
-      questions: safeExam.pilihan_ganda,
-      essay: safeExam.essay,
-      questionsXml: hasQuestionLoop ? questionsXml : "",
-      essayXml: hasQuestionLoop ? essayXml : "",
-    });
-  } catch (error) {
-    const details = getDocxtemplaterErrorDetails(error);
-    if (details.length > 0) {
-      throw new Error(`DOCX template rendering failed: ${details.join("; ")}`);
+      document.render({
+        documentTitle: title,
+        judul_dokumen: title,
+        subject: safeExam.mata_pelajaran,
+        conversionDate: new Intl.DateTimeFormat("id-ID", {
+          dateStyle: "long",
+        }).format(new Date()),
+        pilihan_ganda: safeExam.pilihan_ganda,
+        questions: safeExam.pilihan_ganda,
+        essay: safeExam.essay,
+        questionsXml: hasQuestionLoop ? questionsXml : "",
+        essayXml: hasQuestionLoop ? essayXml : "",
+      });
+      outputZip = document.getZip();
+    } catch (error) {
+      const details = getDocxtemplaterErrorDetails(error);
+      if (details.length > 0) {
+        throw new Error(`DOCX template rendering failed: ${details.join("; ")}`);
+      }
+      throw error;
     }
-    throw error;
   }
 
-  const outputZip = document.getZip();
   const renderedDocument = outputZip.file("word/document.xml");
   if (!renderedDocument) {
     throw new Error(`Rendered template ${templateName} does not contain word/document.xml.`);
@@ -114,24 +123,26 @@ export async function buildExamDocx(
     ...(safeExam.kunci_jawaban?.length ? [answerKeyXml] : []),
   ].join("");
   if (additionalContent) {
+    const updatedDocumentXml = insertBeforeFinalSectionProperties(
+      renderedDocument.asText(),
+      additionalContent,
+    );
     outputZip.file(
       "word/document.xml",
-      disableDifferentFirstPageHeaderFooter(
-        insertBeforeFinalSectionProperties(
-          ensureDrawingNamespaces(renderedDocument.asText()),
-          additionalContent,
-        ),
-      ),
+      imageDrawings.size > 0
+        ? ensureDrawingNamespaces(updatedDocumentXml)
+        : updatedDocumentXml,
     );
   } else {
     outputZip.file(
       "word/document.xml",
-      disableDifferentFirstPageHeaderFooter(
-        ensureDrawingNamespaces(renderedDocument.asText()),
-      ),
+      imageDrawings.size > 0
+        ? ensureDrawingNamespaces(renderedDocument.asText())
+        : renderedDocument.asText(),
     );
   }
 
+  assertTemplatePartsPreserved(templateZip, outputZip);
   const output = outputZip.generate({
     type: "nodebuffer",
     compression: "DEFLATE",
@@ -674,6 +685,44 @@ function plainTextRuns(value: string): string {
   return styledRuns(textWithLatexToWordRuns(cleaned));
 }
 
+function assertTemplatePartsPreserved(source: PizZip, output: PizZip): void {
+  const protectedPart =
+    /^word\/(?:header|footer)[^/]*\.xml$|^word\/_rels\/(?!document\.xml\.rels$)[^/]+\.rels$|^word\/media\/|^word\/(?:settings|styles)\.xml$/i;
+  for (const partName of Object.keys(source.files)) {
+    if (source.files[partName].dir || !protectedPart.test(partName)) continue;
+    const sourceFile = source.file(partName);
+    const outputFile = output.file(partName);
+    if (!sourceFile || !outputFile || !sourceFile.asNodeBuffer().equals(outputFile.asNodeBuffer())) {
+      throw new Error(`DOCX generation changed protected template part ${partName}.`);
+    }
+  }
+
+  const originalDocumentXml = source.file("word/document.xml")?.asText() ?? "";
+  const generatedDocumentXml = output.file("word/document.xml")?.asText() ?? "";
+  const originalSections = [
+    ...originalDocumentXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g),
+  ].map((match) => match[0]);
+  const generatedSections = [
+    ...generatedDocumentXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g),
+  ].map((match) => match[0]);
+  if (
+    originalSections.length !== generatedSections.length ||
+    originalSections.some((section, index) => section !== generatedSections[index])
+  ) {
+    throw new Error("DOCX generation changed section properties from the source template.");
+  }
+
+  const originalRelationships =
+    source.file("word/_rels/document.xml.rels")?.asText() ?? "";
+  const generatedRelationships =
+    output.file("word/_rels/document.xml.rels")?.asText() ?? "";
+  for (const relationship of originalRelationships.match(/<Relationship\b[^>]*\/>/g) ?? []) {
+    if (!generatedRelationships.includes(relationship)) {
+      throw new Error("DOCX generation removed a source document relationship.");
+    }
+  }
+}
+
 function styledRuns(runs: string): string {
   return runs.replace(/<w:r>(?:<w:rPr>)?/g, (runStart) =>
     runStart.endsWith("<w:rPr>")
@@ -709,39 +758,6 @@ function insertBeforeFinalSectionProperties(xml: string, content: string): strin
   }
 
   return `${xml.slice(0, bodyClose)}${content}${xml.slice(bodyClose)}`;
-}
-
-function disableDifferentFirstPageHeaderFooter(xml: string): string {
-  return xml.replace(
-    /<w:sectPr\b[^>]*(?:\/>|>[\s\S]*?<\/w:sectPr>)/g,
-    (sectionProperties) => {
-      let updated = sectionProperties
-        .replace(/<w:titlePg\b[^>]*\/>/g, "")
-        .replace(/<w:titlePg\b[^>]*>[\s\S]*?<\/w:titlePg>/g, "");
-
-      for (const referenceName of ["headerReference", "footerReference"]) {
-        const references =
-          updated.match(new RegExp(`<w:${referenceName}\\b[^>]*/?>`, "g")) ?? [];
-        const hasDefault = references.some((reference) =>
-          /\bw:type\s*=\s*["']default["']/.test(reference),
-        );
-        const firstReference = references.find((reference) =>
-          /\bw:type\s*=\s*["']first["']/.test(reference),
-        );
-        if (!hasDefault && firstReference) {
-          const defaultReference = firstReference.replace(
-            /\bw:type\s*=\s*["']first["']/,
-            'w:type="default"',
-          );
-          updated = updated.replace(
-            firstReference,
-            `${firstReference}${defaultReference}`,
-          );
-        }
-      }
-      return updated;
-    },
-  );
 }
 
 function noteParagraph(note: string): string {
