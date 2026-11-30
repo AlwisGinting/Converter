@@ -46,9 +46,15 @@ export async function buildExamDocx(
   const templateDocumentXml = documentXmlFile.asText();
   const hasQuestionLoop = /\{#\s*(pilihan_ganda|questions)\s*\}/i.test(templateDocumentXml);
   const normalizedDocumentXml = ensureDrawingNamespaces(
-    templateDocumentXml.replace(/JUDUL FILE/gi, "{documentTitle}"),
+    templateDocumentXml.replace(/JUDUL FILE/gi, escapeXml(title)),
   );
   zip.file("word/document.xml", normalizedDocumentXml);
+  for (const partName of Object.keys(zip.files)) {
+    if (!/^word\/header[^/]*\.xml$/i.test(partName)) continue;
+    const header = zip.file(partName);
+    if (!header) continue;
+    zip.file(partName, header.asText().replace(/JUDUL FILE/gi, escapeXml(title)));
+  }
   const imageDrawings = registerQuestionImages(
     zip,
     safeExam,
@@ -178,7 +184,9 @@ function sanitizeExamText(exam: ParsedExam): ParsedExam {
 }
 
 function sanitizeXmlText(value: string): string {
-  return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+  return value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .replace(/\s*\?{2,}\s*/g, "\n\n");
 }
 
 function getDocxtemplaterErrorDetails(error: unknown): string[] {
@@ -265,14 +273,14 @@ function buildMultipleChoiceXml(
       result.push(
         paragraph(
           styledRuns(
-              `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(label)}.</w:t><w:tab/></w:r>`,
+            `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(label)}.</w:t><w:tab/></w:r>`,
           ) + formulaRuns(value),
           {
             before: 0,
             after: index === choices.length - 1 ? 160 : 40,
             left: 720,
             hanging: 360,
-              tabPosition: 720,
+            tabPosition: 720,
             align: "left",
           },
         ),

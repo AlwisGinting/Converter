@@ -1,10 +1,14 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import {
   PDFDocument,
   StandardFonts,
   rgb,
   type PDFFont,
+  type PDFImage,
   type PDFPage,
 } from "pdf-lib";
+import PizZip from "pizzip";
 import type { ParsedExam } from "@/lib/types";
 
 interface PdfOptions {
@@ -66,11 +70,12 @@ export async function buildExamPdf(
   const regular = await document.embedFont(StandardFonts.TimesRoman);
   const bold = await document.embedFont(StandardFonts.TimesRomanBold);
   const italic = await document.embedFont(StandardFonts.TimesRomanItalic);
+  const headerLogo = await loadTemplateHeaderLogo(document, options);
   const writer = new ExamPdfWriter(document, title, exam.mata_pelajaran, options, {
     regular,
     bold,
     italic,
-  });
+  }, headerLogo);
 
   writer.addPage();
   writer.writeSectionHeading("PILIHAN GANDA");
@@ -203,6 +208,7 @@ class ExamPdfWriter {
     private readonly subject: string,
     options: PdfOptions,
     fonts: { regular: PDFFont; bold: PDFFont; italic: PDFFont },
+    private readonly headerLogo?: PDFImage,
   ) {
     this.pageSize =
       options.paperSize === "A4" ? [595.28, 841.89] : [612, 936];
@@ -223,16 +229,16 @@ class ExamPdfWriter {
     this.columnIndex = 0;
     const headerWidth = this.pageSize[0] - this.margin * 2;
     const top = this.pageSize[1] - this.margin;
-    const boxHeight = 66;
+    const boxHeight = 84;
     const boxY = top - boxHeight;
-    const darkTeal = rgb(0.08, 0.28, 0.31);
-    const accent = rgb(0.1, 0.48, 0.48);
+    const darkInk = rgb(0, 0, 0);
+    const accent = rgb(0.525, 0.525, 0.525);
     this.page.drawRectangle({
       x: this.margin,
       y: boxY,
       width: headerWidth,
       height: boxHeight,
-      borderColor: darkTeal,
+      borderColor: darkInk,
       borderWidth: 1.1,
     });
     this.page.drawRectangle({
@@ -240,52 +246,78 @@ class ExamPdfWriter {
       y: boxY + 3,
       width: headerWidth - 6,
       height: boxHeight - 6,
-      borderColor: accent,
+      borderColor: rgb(0.753, 0.753, 0.753),
       borderWidth: 0.45,
     });
-    const badgeText = "PAKET SOAL";
+    const badgeText = "PAKET 2";
     const badgeSize = 7.5;
     const badgeWidth = this.bold.widthOfTextAtSize(badgeText, badgeSize) + 12;
-    this.page.drawRectangle({
+    const logoBox = {
       x: this.margin + 10,
-      y: boxY + boxHeight - 22,
+      y: boxY + 13,
+      width: Math.min(226, headerWidth * 0.46),
+      height: 58,
+    };
+    if (this.headerLogo) {
+      const scale = Math.min(
+        logoBox.width / this.headerLogo.width,
+        logoBox.height / this.headerLogo.height,
+      );
+      const width = this.headerLogo.width * scale;
+      const height = this.headerLogo.height * scale;
+      this.page.drawImage(this.headerLogo, {
+        x: logoBox.x + (logoBox.width - width) / 2,
+        y: logoBox.y + (logoBox.height - height) / 2,
+        width,
+        height,
+      });
+    }
+    this.page.drawRectangle({
+      x: this.margin + headerWidth - badgeWidth - 12,
+      y: boxY + boxHeight - 24,
       width: badgeWidth,
       height: 13,
-      color: darkTeal,
+      color: rgb(0.502, 0.502, 0.502),
     });
     this.page.drawText(badgeText, {
-      x: this.margin + 16,
-      y: boxY + boxHeight - 18.5,
+      x: this.margin + headerWidth - badgeWidth - 6,
+      y: boxY + boxHeight - 20.5,
       size: badgeSize,
       font: this.bold,
       color: rgb(1, 1, 1),
     });
 
     const safeTitle = safePdfText(this.title, this.bold);
-    const titleAreaWidth = headerWidth * 0.59;
+    const textStart = this.headerLogo
+      ? logoBox.x + logoBox.width + 12
+      : this.margin + 12;
+    const titleAreaWidth = headerWidth - (textStart - this.margin) - badgeWidth - 36;
     const titleSize = fitTextSize(this.bold, safeTitle, 13, 9, titleAreaWidth);
     this.page.drawText(safeTitle, {
-      x: this.margin + 10,
-      y: boxY + 17,
+      x: textStart,
+      y: boxY + 42,
       size: titleSize,
       font: this.bold,
-      color: darkTeal,
+      color: darkInk,
+    });
+    this.page.drawText("SMA PLUS/UNGGUL", {
+      x: textStart,
+      y: boxY + 28,
+      size: 8,
+      font: this.bold,
+      color: accent,
     });
     const safeSubject = safePdfText(this.subject, this.regular);
-    const subjectAreaWidth = headerWidth * 0.31;
+    const subjectAreaWidth = headerWidth - (textStart - this.margin) - 24;
     const subjectSize = fitTextSize(this.regular, safeSubject, 10, 7, subjectAreaWidth);
     this.page.drawText(safeSubject, {
-      x:
-        this.margin +
-        headerWidth -
-        10 -
-        this.regular.widthOfTextAtSize(safeSubject, subjectSize),
-      y: boxY + 18,
+      x: textStart,
+      y: boxY + 12,
       size: subjectSize,
       font: this.regular,
       color: rgb(0.3, 0.36, 0.38),
     });
-    this.contentTop = boxY - 14;
+    this.contentTop = boxY - 20;
     this.y = this.contentTop;
     this.page.drawText(String(this.pageNumber), {
       x: this.pageSize[0] - this.margin,
@@ -508,6 +540,70 @@ function fitTextSize(
   return size;
 }
 
+async function loadTemplateHeaderLogo(
+  document: PDFDocument,
+  options: PdfOptions,
+): Promise<PDFImage | undefined> {
+  const templateName = `template_${options.columns}col_${options.paperSize.toLowerCase()}.docx`;
+  const templatePath = path.join(process.cwd(), "templates", templateName);
+  let templateBuffer: Buffer;
+  try {
+    templateBuffer = await fs.readFile(templatePath);
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+
+  const zip = new PizZip(templateBuffer);
+  const templateFiles = new Set(Object.keys(zip.files));
+  const headerParts = [...templateFiles].filter((name) =>
+    /^word\/header[^/]*\.xml$/i.test(name),
+  );
+  const seenImages = new Set<string>();
+
+  for (const headerName of headerParts) {
+    const headerXml = zip.file(headerName)?.asText();
+    const relationshipName = `word/_rels/${path.posix.basename(headerName)}.rels`;
+    const relationshipsXml = zip.file(relationshipName)?.asText();
+    if (!headerXml || !relationshipsXml) continue;
+
+    const referencedIds = new Set(
+      [...headerXml.matchAll(/(?:r:embed|r:id)="([^"]+)"/g)].map((match) => match[1]),
+    );
+    const relationships = relationshipsXml.match(/<Relationship\b[^>]*\/>/g) ?? [];
+    for (const relationship of relationships) {
+      const id = /\bId="([^"]+)"/.exec(relationship)?.[1];
+      const target = /\bTarget="([^"]+)"/.exec(relationship)?.[1];
+      const type = /\bType="([^"]+)"/.exec(relationship)?.[1];
+      if (!id || !target || !type?.endsWith("/image") || !referencedIds.has(id)) continue;
+
+      const imagePath = target.startsWith("/")
+        ? target.slice(1)
+        : path.posix.normalize(
+            path.posix.join(path.posix.dirname(headerName), target.replace(/\\/g, "/")),
+          );
+      if (seenImages.has(imagePath)) continue;
+      seenImages.add(imagePath);
+      const imageFile = zip.file(imagePath);
+      if (!imageFile) continue;
+      const imageBytes = imageFile.asNodeBuffer();
+      const extension = path.posix.extname(imagePath).toLowerCase();
+      if (extension === ".png") return document.embedPng(imageBytes);
+      if (extension === ".jpg" || extension === ".jpeg") {
+        return document.embedJpg(imageBytes);
+      }
+    }
+  }
+  return undefined;
+}
+
 function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
   const output: string[] = [];
   for (const paragraph of text.split(/\r?\n/)) {
@@ -592,10 +688,15 @@ function splitLongWord(word: string, font: PDFFont, size: number, maxWidth: numb
 function safePdfText(text: string, font: PDFFont): string {
   const normalized = text
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .replace(/\s*\?{2,}\s*/g, "\n\n")
     .normalize("NFKD")
     .replace(/\p{M}/gu, "");
   let result = "";
   for (const character of Array.from(normalized)) {
+    if (character === "\n") {
+      result += character;
+      continue;
+    }
     const replacement = symbolFallbacks[character] ?? character;
     for (const replacementCharacter of Array.from(replacement)) {
       try {
