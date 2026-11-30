@@ -242,14 +242,14 @@ class ExamPdfWriter {
     this.columnIndex = 0;
     this.drawTemplateHeader();
     this.drawTemplatePageFrame();
-    this.contentTop = this.pageSize[1] - 106;
+    this.contentTop = this.pageSize[1] - 68;
     this.y = this.contentTop;
     this.drawTemplateFooter();
   }
 
   private drawTemplateHeader(): void {
     const headerHeight = 44;
-    const headerY = this.pageSize[1] - 68;
+    const headerY = this.pageSize[1] - 56;
     const left = 30;
     const logoBoxWidth = 190;
     const gap = 12;
@@ -325,7 +325,7 @@ class ExamPdfWriter {
     const x = 18;
     const y = 112;
     const width = this.pageSize[0] - x * 2;
-    const height = this.pageSize[1] - 202;
+    const height = this.pageSize[1] - 170;
     drawRoundedRectangle(
       this.page,
       x,
