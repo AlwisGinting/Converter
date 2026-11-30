@@ -15,6 +15,74 @@ export interface DriveUploadResult {
   links: DriveOutputLinks;
 }
 
+export async function getDriveFileStatuses(
+  fileIds: string[],
+): Promise<Map<string, boolean>> {
+  const uniqueIds = [...new Set(fileIds)];
+  const statuses = new Map<string, boolean>();
+  if (uniqueIds.length === 0) return statuses;
+
+  const drive = getDriveClient();
+  const batchSize = 8;
+
+  for (let index = 0; index < uniqueIds.length; index += batchSize) {
+    const batch = uniqueIds.slice(index, index + batchSize);
+    const results = await Promise.all(
+      batch.map(async (fileId) => {
+        try {
+          const { data } = await drive.files.get({
+            fileId,
+            fields: "id,trashed",
+            supportsAllDrives: true,
+          });
+          return [fileId, data.trashed !== true] as const;
+        } catch (error) {
+          if (getDriveErrorStatus(error) === 404) {
+            return [fileId, false] as const;
+          }
+          throw error;
+        }
+      }),
+    );
+    for (const [fileId, isActive] of results) {
+      statuses.set(fileId, isActive);
+    }
+  }
+
+  return statuses;
+}
+
+export async function trashDriveFiles(fileIds: string[]): Promise<void> {
+  const uniqueIds = [...new Set(fileIds)];
+  if (uniqueIds.length === 0) return;
+
+  const drive = getDriveClient();
+  for (const fileId of uniqueIds) {
+    try {
+      const { data } = await drive.files.update({
+        fileId,
+        requestBody: { trashed: true },
+        fields: "id,trashed",
+        supportsAllDrives: true,
+      });
+      if (data.trashed !== true) {
+        throw new Error(`Google Drive did not move file ${fileId} to Trash.`);
+      }
+    } catch (error) {
+      if (getDriveErrorStatus(error) === 404) continue;
+      throw error;
+    }
+  }
+}
+
+export function getDriveFileIdFromUrl(link: string): string | undefined {
+  const match =
+    /(?:[?&]id=|\/(?:file|document|spreadsheets|presentation)\/d\/)([A-Za-z0-9_-]+)/.exec(
+      link,
+    );
+  return match?.[1];
+}
+
 export async function uploadExamOutputs(
   docxBuffer: Buffer,
   fileBaseName: string,
@@ -284,4 +352,20 @@ function collectDriveErrorText(error: unknown): string[] {
   };
   visit(error, 0);
   return texts;
+}
+
+function getDriveErrorStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const record = error as Record<string, unknown>;
+  const response =
+    record.response && typeof record.response === "object"
+      ? (record.response as Record<string, unknown>)
+      : undefined;
+  for (const value of [record.code, record.status, response?.status]) {
+    if (typeof value === "number") return value;
+    if (typeof value === "string" && /^\d{3}$/.test(value)) {
+      return Number(value);
+    }
+  }
+  return undefined;
 }

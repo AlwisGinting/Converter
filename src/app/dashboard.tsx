@@ -82,6 +82,8 @@ export default function Dashboard({
   const [renderingIndex, setRenderingIndex] = useState<number | null>(null);
   const [histories, setHistories] = useState(initialHistories);
   const [historyError, setHistoryError] = useState("");
+  const [historyActionError, setHistoryActionError] = useState("");
+  const [deletingHistoryId, setDeletingHistoryId] = useState<string | null>(null);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [userEmail, setUserEmail] = useState("");
   const [driveAuthMode, setDriveAuthMode] = useState<DriveAuthMode>("not_configured");
@@ -158,6 +160,45 @@ export default function Dashboard({
       setIsLoadingHistory(false);
     }
   }, []);
+
+  const deleteHistory = useCallback(
+    async (item: ConversionHistory) => {
+      if (
+        !window.confirm(
+          `Hapus riwayat "${item.document_title}" dan pindahkan file terkait ke Sampah Google Drive?`,
+        )
+      ) {
+        return;
+      }
+
+      setDeletingHistoryId(item.id);
+      setHistoryActionError("");
+      try {
+        const response = await fetch("/api/history", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: item.id }),
+        });
+        const data = (await response.json()) as {
+          deleted?: boolean;
+          error?: string;
+        };
+        if (!response.ok || !data.deleted) {
+          throw new Error(data.error || "Riwayat tidak dapat dihapus.");
+        }
+
+        setHistories((current) => current.filter((history) => history.id !== item.id));
+        await loadHistories();
+      } catch (error) {
+        setHistoryActionError(
+          error instanceof Error ? error.message : "Riwayat tidak dapat dihapus.",
+        );
+      } finally {
+        setDeletingHistoryId(null);
+      }
+    },
+    [loadHistories],
+  );
 
   useEffect(() => {
     void loadHistories();
@@ -845,13 +886,19 @@ export default function Dashboard({
                 <button
                   type="button"
                   onClick={() => void loadHistories()}
-                  disabled={isLoadingHistory}
+                  disabled={isLoadingHistory || deletingHistoryId !== null}
                   aria-label="Muat ulang riwayat"
                   className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
                 >
                   <RefreshCw size={16} className={isLoadingHistory ? "animate-spin" : ""} />
                 </button>
               </div>
+
+              {historyActionError && (
+                <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                  {historyActionError}
+                </p>
+              )}
 
               {historyError ? (
                 <p role="status" className="mt-5 rounded-xl bg-amber-50 px-3 py-3 text-xs leading-5 text-amber-800">
@@ -866,7 +913,13 @@ export default function Dashboard({
               ) : (
                 <div className="mt-5 space-y-3">
                   {histories.slice(0, 6).map((item) => (
-                    <HistoryItem key={item.id} item={item} />
+                    <HistoryItem
+                      key={item.id}
+                      item={item}
+                      onDelete={() => void deleteHistory(item)}
+                      isDeleting={deletingHistoryId === item.id}
+                      isDeleteDisabled={deletingHistoryId !== null}
+                    />
                   ))}
                 </div>
               )}
@@ -1986,7 +2039,17 @@ function ResultLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function HistoryItem({ item }: { item: ConversionHistory }) {
+function HistoryItem({
+  item,
+  onDelete,
+  isDeleting,
+  isDeleteDisabled,
+}: {
+  item: ConversionHistory;
+  onDelete: () => void;
+  isDeleting: boolean;
+  isDeleteDisabled: boolean;
+}) {
   const links = [
     ["DOCX", item.docx_url],
     ["Docs", item.gdocs_url],
@@ -2010,7 +2073,7 @@ function HistoryItem({ item }: { item: ConversionHistory }) {
             new Date(item.created_at),
           )}
         </span>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           {links.map(([label, href]) => (
             <a
               key={label}
@@ -2022,6 +2085,20 @@ function HistoryItem({ item }: { item: ConversionHistory }) {
               {label}
             </a>
           ))}
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={isDeleteDisabled || isDeleting}
+            aria-label={`Hapus riwayat ${item.document_title}`}
+            title="Hapus riwayat dan pindahkan file ke Sampah"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isDeleting ? (
+              <LoaderCircle className="animate-spin" size={14} />
+            ) : (
+              <Trash2 size={14} />
+            )}
+          </button>
         </div>
       </div>
     </article>

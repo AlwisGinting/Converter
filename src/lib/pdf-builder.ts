@@ -38,10 +38,10 @@ interface TemplatePdfAssets {
 }
 
 const symbolFallbacks: Record<string, string> = {
-  "×": "x",
+  "×": "×",
   "÷": "/",
   "±": "+/-",
-  "≈": "~=",
+  "≈": "approx.",
   "≠": "!=",
   "≤": "<=",
   "≥": ">=",
@@ -63,6 +63,7 @@ const symbolFallbacks: Record<string, string> = {
   "←": "<-",
   "↔": "<->",
   "·": "*",
+  "−": "-",
   "∫": "integral",
   "∂": "d",
   "∞": "infinity",
@@ -70,6 +71,23 @@ const symbolFallbacks: Record<string, string> = {
   "₋": "-",
   "⁺": "+",
   "⁻": "-",
+  "₀": "0",
+  "₁": "1",
+  "₂": "2",
+  "₃": "3",
+  "₄": "4",
+  "₅": "5",
+  "₆": "6",
+  "₇": "7",
+  "₈": "8",
+  "₉": "9",
+  "ₖ": "k",
+  "ₙ": "n",
+  "ₒ": "0",
+  "⁰": "0",
+  "¹": "1",
+  "²": "2",
+  "³": "3",
 };
 
 export async function buildExamPdf(
@@ -77,17 +95,30 @@ export async function buildExamPdf(
   title: string,
   options: PdfOptions,
 ): Promise<Buffer> {
+  const templatePdfBuffer = await loadTemplatePdf(options);
+  const templatePdf = templatePdfBuffer
+    ? await PDFDocument.load(templatePdfBuffer)
+    : undefined;
+  if (templatePdf && templatePdf.getPageCount() === 0) {
+    throw new Error("The selected PDF template does not contain any pages.");
+  }
+
   const document = await PDFDocument.create();
   document.setTitle(title);
   const regular = await document.embedFont(StandardFonts.TimesRoman);
   const bold = await document.embedFont(StandardFonts.TimesRomanBold);
   const italic = await document.embedFont(StandardFonts.TimesRomanItalic);
-  const templateAssets = await loadTemplateAssets(document, options);
+  const templateAssets = templatePdf
+    ? createEmptyTemplateAssets()
+    : await loadTemplateAssets(document, options);
+  const templatePageSize = templatePdf?.getPage(0).getSize();
   const writer = new ExamPdfWriter(document, title, exam.mata_pelajaran, options, {
     regular,
     bold,
     italic,
-  }, templateAssets);
+  }, templateAssets, Boolean(templatePdf), templatePageSize
+    ? [templatePageSize.width, templatePageSize.height]
+    : undefined);
 
   writer.addPage();
   writer.writeTemplateTitleBlock();
@@ -196,7 +227,10 @@ export async function buildExamPdf(
     }
   }
 
-  return Buffer.from(await document.save());
+  const contentBuffer = Buffer.from(await document.save());
+  return templatePdf
+    ? applyTemplatePdfBackground(contentBuffer, templatePdf)
+    : contentBuffer;
 }
 
 class ExamPdfWriter {
@@ -222,9 +256,11 @@ class ExamPdfWriter {
     options: PdfOptions,
     fonts: { regular: PDFFont; bold: PDFFont; italic: PDFFont },
     private readonly templateAssets: TemplatePdfAssets,
+    private readonly hasPdfTemplate: boolean,
+    templatePageSize?: [number, number],
   ) {
-    this.pageSize =
-      options.paperSize === "A4" ? [595.28, 841.89] : [612, 936];
+    this.pageSize = templatePageSize ??
+      (options.paperSize === "A4" ? [595.28, 841.89] : [612, 936]);
     this.columnCount = options.columns === "2" ? 2 : 1;
     this.columnWidth =
       (this.pageSize[0] -
@@ -240,11 +276,16 @@ class ExamPdfWriter {
     this.page = this.document.addPage(this.pageSize);
     this.pageNumber += 1;
     this.columnIndex = 0;
-    this.drawTemplateHeader();
-    this.drawTemplatePageFrame();
-    this.contentTop = this.getFrameTopY() - 20;
+    if (this.hasPdfTemplate) {
+      this.contentTop =
+        this.pageSize[1] - (this.pageNumber === 1 ? 148 : 92);
+    } else {
+      this.drawTemplateHeader();
+      this.drawTemplatePageFrame();
+      this.contentTop = this.getFrameTopY() - 20;
+    }
     this.y = this.contentTop;
-    this.drawTemplateFooter();
+    if (!this.hasPdfTemplate) this.drawTemplateFooter();
   }
 
   private drawTemplateHeader(): void {
@@ -365,6 +406,42 @@ class ExamPdfWriter {
   }
 
   writeTemplateTitleBlock(): void {
+    if (this.hasPdfTemplate) {
+      const titleBoxX = this.pageSize[0] * 0.34;
+      const titleBoxWidth = this.pageSize[0] * 0.45;
+      // The source PDF leaves a small "ko" placeholder in the title box.
+      this.page.drawRectangle({
+        x: this.pageSize[0] * 0.51,
+        y: this.pageSize[1] - 106,
+        width: this.pageSize[0] * 0.045,
+        height: 20,
+        color: rgb(1, 1, 1),
+      });
+      this.drawCenteredText(
+        safePdfText(this.title, this.bold),
+        titleBoxX,
+        this.pageSize[1] - 102,
+        titleBoxWidth,
+        this.bold,
+        13,
+        12,
+        rgb(0, 0, 0),
+      );
+      this.drawCenteredText(
+        safePdfText(this.subject, this.regular),
+        titleBoxX,
+        this.pageSize[1] - 114,
+        titleBoxWidth,
+        this.regular,
+        8,
+        8,
+        rgb(0, 0, 0),
+      );
+      this.y = this.pageSize[1] - 148;
+      this.contentTop = this.y;
+      return;
+    }
+
     const x = this.margin;
     const width = this.pageSize[0] - this.margin * 2;
     const height = 36;
@@ -821,15 +898,70 @@ function fitTextSize(
   return size;
 }
 
-async function loadTemplateAssets(
-  document: PDFDocument,
-  options: PdfOptions,
-): Promise<TemplatePdfAssets> {
-  const emptyAssets: TemplatePdfAssets = {
+async function loadTemplatePdf(options: PdfOptions): Promise<Buffer | undefined> {
+  const templateNames = [
+    `template_${options.columns}col_${options.paperSize.toLowerCase()}.pdf`,
+    "template_1col_a4.pdf",
+  ];
+  for (const templateName of [...new Set(templateNames)]) {
+    try {
+      return await fs.readFile(path.join(process.cwd(), "templates", templateName));
+    } catch (error) {
+      if (isFileNotFound(error)) continue;
+      throw error;
+    }
+  }
+  return undefined;
+}
+
+function isFileNotFound(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
+}
+
+async function applyTemplatePdfBackground(
+  contentBuffer: Buffer,
+  templatePdf: PDFDocument,
+): Promise<Buffer> {
+  const contentPdf = await PDFDocument.load(contentBuffer);
+  const contentPages = contentPdf.getPages();
+  const outputPdf = await PDFDocument.create();
+  const backgrounds = await outputPdf.copyPages(
+    templatePdf,
+    contentPages.map(() => 0),
+  );
+  const overlays = await outputPdf.embedPages(contentPages);
+
+  backgrounds.forEach((background, index) => {
+    const page = outputPdf.addPage(background);
+    page.drawPage(overlays[index], {
+      x: 0,
+      y: 0,
+      width: page.getWidth(),
+      height: page.getHeight(),
+    });
+  });
+
+  return Buffer.from(await outputPdf.save());
+}
+
+function createEmptyTemplateAssets(): TemplatePdfAssets {
+  return {
     defaultFooter: { images: [] },
     evenFooter: { images: [] },
     evenAndOddHeaders: false,
   };
+}
+
+async function loadTemplateAssets(
+  document: PDFDocument,
+  options: PdfOptions,
+): Promise<TemplatePdfAssets> {
+  const emptyAssets = createEmptyTemplateAssets();
   const templateName = `template_${options.columns}col_${options.paperSize.toLowerCase()}.docx`;
   const templatePath = path.join(process.cwd(), "templates", templateName);
   let templateBuffer: Buffer;
@@ -1086,9 +1218,16 @@ function splitLongWord(word: string, font: PDFFont, size: number, maxWidth: numb
 }
 
 function safePdfText(text: string, font: PDFFont): string {
-  const normalized = text
+  const cleaned = text
+    .replace(/\\+times(?![A-Za-z])/g, "×")
+    .replace(/\$+/g, "")
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
-    .replace(/\s*\?{2,}\s*/g, "\n\n")
+    .replace(/\s*\?{2,}\s*/g, "\n\n");
+  const normalized = Array.from(
+    cleaned,
+    (character) => symbolFallbacks[character] ?? character,
+  )
+    .join("")
     .normalize("NFKD")
     .replace(/\p{M}/gu, "");
   let result = "";
