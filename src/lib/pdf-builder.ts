@@ -26,15 +26,12 @@ interface TextOptions {
 }
 
 interface FooterPdfAssets {
-  lines: string[];
   images: PDFImage[];
 }
 
 interface TemplatePdfAssets {
   logo?: PDFImage;
   evenLogo?: PDFImage;
-  headerLines: string[];
-  evenHeaderLines: string[];
   defaultFooter: FooterPdfAssets;
   evenFooter: FooterPdfAssets;
   evenAndOddHeaders: boolean;
@@ -208,7 +205,7 @@ class ExamPdfWriter {
   private readonly columnGap = 20;
   private readonly columnCount: number;
   private readonly columnWidth: number;
-  private readonly bottom = 54;
+  private readonly bottom = 132;
   private readonly regular: PDFFont;
   private readonly bold: PDFFont;
   private readonly italic: PDFFont;
@@ -243,216 +240,323 @@ class ExamPdfWriter {
     this.page = this.document.addPage(this.pageSize);
     this.pageNumber += 1;
     this.columnIndex = 0;
+    this.drawTemplateHeader();
     this.drawTemplatePageFrame();
-    const headerWidth = this.pageSize[0] - this.margin * 2;
-    const top = this.pageSize[1] - this.margin;
-    const headerHeight = 38;
-    const headerBottom = top - headerHeight;
+    this.contentTop = this.pageSize[1] - 106;
+    this.y = this.contentTop;
+    this.drawTemplateFooter();
+  }
+
+  private drawTemplateHeader(): void {
+    const headerHeight = 44;
+    const headerY = this.pageSize[1] - 68;
+    const left = 30;
+    const logoBoxWidth = 190;
+    const gap = 12;
+    const rightX = left + logoBoxWidth + gap;
+    const rightWidth = this.pageSize[0] - rightX - 30;
+    const paleBlue = rgb(0.8627, 0.902, 0.9686);
+    const gray = rgb(0.4196, 0.4471, 0.502);
+    drawRoundedRectangle(
+      this.page,
+      left,
+      headerY,
+      logoBoxWidth,
+      headerHeight,
+      8,
+      gray,
+      0.8,
+      paleBlue,
+    );
+    drawRoundedRectangle(
+      this.page,
+      rightX,
+      headerY,
+      rightWidth,
+      headerHeight,
+      7,
+      gray,
+      0.9,
+      rgb(1, 1, 1),
+    );
+
     const useEvenHeader =
       this.templateAssets.evenAndOddHeaders && this.pageNumber % 2 === 0;
-    const headerLogo = useEvenHeader
+    const logo = useEvenHeader
       ? this.templateAssets.evenLogo ?? this.templateAssets.logo
       : this.templateAssets.logo;
-    const headerLines = useEvenHeader
-      ? this.templateAssets.evenHeaderLines
-      : this.templateAssets.headerLines;
-    if (headerLogo) {
-      const maxLogoWidth = Math.min(210, headerWidth * 0.46);
-      const scale = Math.min(
-        maxLogoWidth / headerLogo.width,
-        27 / headerLogo.height,
-      );
-      const width = headerLogo.width * scale;
-      const height = headerLogo.height * scale;
-      this.page.drawImage(headerLogo, {
-        x: this.margin,
-        y: headerBottom + (headerHeight - height) / 2,
+    if (logo) {
+      const maxWidth = logoBoxWidth - 24;
+      const maxHeight = headerHeight - 12;
+      const scale = Math.min(maxWidth / logo.width, maxHeight / logo.height);
+      const width = logo.width * scale;
+      const height = logo.height * scale;
+      this.page.drawImage(logo, {
+        x: left + (logoBoxWidth - width) / 2,
+        y: headerY + (headerHeight - height) / 2,
         width,
         height,
       });
     }
-    const textX = this.margin + Math.min(220, headerWidth * 0.48);
-    const headerTextWidth = this.pageSize[0] - this.margin - textX;
-    headerLines.slice(0, 3).forEach((line, index) => {
-      const safeLine = safePdfText(line, index === 0 ? this.bold : this.regular);
-      const font = index === 0 ? this.bold : this.regular;
-      const size = fitTextSize(font, safeLine, index === 0 ? 8 : 7, 5, headerTextWidth);
-      this.page.drawText(safeLine, {
-        x: textX,
-        y: top - 12 - index * 10,
-        size,
-        font,
-        color: rgb(0.16, 0.2, 0.22),
-      });
-    });
-    this.page.drawLine({
-      start: { x: this.margin, y: headerBottom },
-      end: { x: this.pageSize[0] - this.margin, y: headerBottom },
-      thickness: 0.7,
-      color: rgb(0.35, 0.39, 0.4),
-    });
-    this.contentTop = headerBottom - 20;
-    this.y = this.contentTop;
-    this.drawTemplateFooter(headerWidth);
-    this.page.drawText(String(this.pageNumber), {
-      x: this.pageSize[0] - this.margin,
-      y: 7,
-      size: 8,
-      font: this.regular,
-      color: rgb(0.48, 0.52, 0.53),
-    });
+
+    this.drawCenteredText(
+      "SOAL PEMANTAPAN BIMBEL FOKUS",
+      rightX,
+      headerY + 25,
+      rightWidth,
+      this.bold,
+      10,
+      7,
+      rgb(0.16, 0.19, 0.23),
+    );
+    this.drawCenteredText(
+      "SMA PLUS / UNGGUL",
+      rightX,
+      headerY + 9,
+      rightWidth,
+      this.bold,
+      8.5,
+      6.5,
+      rgb(0.16, 0.19, 0.23),
+    );
   }
 
   private drawTemplatePageFrame(): void {
-    const inset = 18;
-    const right = this.pageSize[0] - inset;
-    const top = this.pageSize[1] - inset;
-    const radius = 10;
-    const outerPath =
-      `M ${inset + radius} ${inset} H ${right - radius} ` +
-      `Q ${right} ${inset} ${right} ${inset + radius} V ${top - radius} ` +
-      `Q ${right} ${top} ${right - radius} ${top} H ${inset + radius} ` +
-      `Q ${inset} ${top} ${inset} ${top - radius} V ${inset + radius} ` +
-      `Q ${inset} ${inset} ${inset + radius} ${inset} Z`;
-    const innerInset = inset + 4;
-    const innerRight = this.pageSize[0] - innerInset;
-    const innerTop = this.pageSize[1] - innerInset;
-    const innerRadius = 8;
-    const innerPath =
-      `M ${innerInset + innerRadius} ${innerInset} H ${innerRight - innerRadius} ` +
-      `Q ${innerRight} ${innerInset} ${innerRight} ${innerInset + innerRadius} V ${innerTop - innerRadius} ` +
-      `Q ${innerRight} ${innerTop} ${innerRight - innerRadius} ${innerTop} H ${innerInset + innerRadius} ` +
-      `Q ${innerInset} ${innerTop} ${innerInset} ${innerTop - innerRadius} V ${innerInset + innerRadius} ` +
-      `Q ${innerInset} ${innerInset} ${innerInset + innerRadius} ${innerInset} Z`;
-    this.page.drawSvgPath(outerPath, {
-      borderColor: rgb(0.18, 0.2, 0.21),
-      borderWidth: 0.8,
-    });
-    this.page.drawSvgPath(innerPath, {
-      borderColor: rgb(0.62, 0.64, 0.65),
-      borderWidth: 0.4,
-    });
+    const x = 18;
+    const y = 112;
+    const width = this.pageSize[0] - x * 2;
+    const height = this.pageSize[1] - 202;
+    drawRoundedRectangle(
+      this.page,
+      x,
+      y,
+      width,
+      height,
+      14,
+      rgb(0.8627, 0.902, 0.9686),
+      1.3,
+    );
   }
 
   writeTemplateTitleBlock(): void {
+    const x = this.margin;
     const width = this.pageSize[0] - this.margin * 2;
-    const height = 62;
-    this.ensureSpace(height + 12);
+    const height = 40;
+    this.ensureSpace(height + 30);
     const top = this.y;
     const bottom = top - height;
-    const badgeText = "PAKET 2";
-    const badgeSize = 7.5;
-    const badgeWidth = this.bold.widthOfTextAtSize(badgeText, badgeSize) + 14;
-    this.page.drawRectangle({
-      x: this.margin,
-      y: bottom,
-      width,
-      height,
-      borderColor: rgb(0, 0, 0),
-      borderWidth: 1,
-    });
-    this.page.drawRectangle({
-      x: this.margin + 3,
-      y: bottom + 3,
-      width: width - 6,
-      height: height - 6,
-      borderColor: rgb(0.72, 0.72, 0.72),
-      borderWidth: 0.45,
-    });
-    if (this.templateAssets.logo) {
-      const logoBox = { x: this.margin + 9, y: bottom + 11, width: 130, height: 40 };
-      const scale = Math.min(
-        logoBox.width / this.templateAssets.logo.width,
-        logoBox.height / this.templateAssets.logo.height,
-      );
-      const imageWidth = this.templateAssets.logo.width * scale;
-      const imageHeight = this.templateAssets.logo.height * scale;
-      this.page.drawImage(this.templateAssets.logo, {
-        x: logoBox.x + (logoBox.width - imageWidth) / 2,
-        y: logoBox.y + (logoBox.height - imageHeight) / 2,
-        width: imageWidth,
-        height: imageHeight,
+    const gap = 7;
+    const packageWidth = 82;
+    const schoolWidth = 116;
+    const titleWidth = width - packageWidth - schoolWidth - gap * 2;
+    const boxes = [
+      { x, width: packageWidth, text: "PAKET 2", fontSize: 10 },
+      { x: x + packageWidth + gap, width: titleWidth, text: "", fontSize: 12 },
+      {
+        x: x + packageWidth + gap + titleWidth + gap,
+        width: schoolWidth,
+        text: "SMA PLUS/UNGGUL",
+        fontSize: 8,
+      },
+    ];
+    for (const box of boxes) {
+      this.page.drawRectangle({
+        x: box.x,
+        y: bottom,
+        width: box.width,
+        height,
+        borderColor: rgb(0, 0, 0),
+        borderWidth: 1.2,
       });
     }
-    const badgeX = this.margin + width - badgeWidth - 10;
-    this.page.drawRectangle({
-      x: badgeX,
-      y: top - 19,
-      width: badgeWidth,
-      height: 12,
-      color: rgb(0.42, 0.42, 0.42),
-    });
-    this.page.drawText(badgeText, {
-      x: badgeX + 7,
-      y: top - 15.5,
-      size: badgeSize,
-      font: this.bold,
-      color: rgb(1, 1, 1),
-    });
-    const textX = this.margin + 150;
-    const textWidth = width - 170 - badgeWidth;
-    const title = safePdfText(this.title, this.bold);
-    this.page.drawText(title, {
-      x: textX,
-      y: top - 24,
-      size: fitTextSize(this.bold, title, 13, 8, textWidth),
-      font: this.bold,
+    this.drawCenteredText(
+      boxes[0].text,
+      boxes[0].x,
+      bottom + 15,
+      boxes[0].width,
+      this.bold,
+      boxes[0].fontSize,
+      7,
+      rgb(0, 0, 0),
+    );
+    this.drawTitleInBox(boxes[1].x, bottom, boxes[1].width, height);
+    this.drawCenteredText(
+      boxes[2].text,
+      boxes[2].x,
+      bottom + 15,
+      boxes[2].width,
+      this.bold,
+      boxes[2].fontSize,
+      6,
+      rgb(0, 0, 0),
+    );
+
+    const lineY = bottom - 7;
+    this.page.drawLine({
+      start: { x, y: lineY },
+      end: { x: x + width, y: lineY },
+      thickness: 1.25,
       color: rgb(0, 0, 0),
     });
-    this.page.drawText("SMA PLUS / UNGGUL", {
-      x: textX,
-      y: top - 39,
-      size: 8,
-      font: this.bold,
-      color: rgb(0.35, 0.35, 0.35),
+    this.page.drawLine({
+      start: { x, y: lineY - 3 },
+      end: { x: x + width, y: lineY - 3 },
+      thickness: 0.65,
+      color: rgb(0, 0, 0),
     });
-    const subject = safePdfText(this.subject, this.regular);
-    this.page.drawText(subject, {
-      x: textX,
-      y: bottom + 9,
-      size: fitTextSize(this.regular, subject, 8, 6, textWidth),
-      font: this.regular,
-      color: rgb(0.3, 0.36, 0.38),
-    });
-    this.y = bottom - 13;
+    this.y = lineY - 25;
   }
 
-  private drawTemplateFooter(width: number): void {
+  private drawTitleInBox(x: number, y: number, width: number, height: number): void {
+    const title = safePdfText(this.title, this.bold);
+    let size = fitTextSize(this.bold, title, 13, 6, width - 14);
+    let lines = wrapText(title, this.bold, size, width - 14);
+    while (lines.length * (size + 1) > height - 20 && size > 4.5) {
+      size -= 0.5;
+      lines = wrapText(title, this.bold, size, width - 14);
+    }
+    const lineHeight = size + 1;
+    const firstBaseline = y + height - 6 - size;
+    lines.forEach((line, index) => {
+      this.drawCenteredText(
+        line,
+        x + 5,
+        firstBaseline - index * lineHeight,
+        width - 10,
+        this.bold,
+        size,
+        5.5,
+        rgb(0, 0, 0),
+      );
+    });
+    const subject = safePdfText(this.subject, this.regular);
+    this.drawCenteredText(
+      subject,
+      x + 5,
+      y + 4,
+      width - 10,
+      this.regular,
+      6.5,
+      5,
+      rgb(0.3, 0.33, 0.36),
+    );
+  }
+
+  private drawCenteredText(
+    text: string,
+    x: number,
+    y: number,
+    width: number,
+    font: PDFFont,
+    preferredSize: number,
+    minimumSize: number,
+    color: ReturnType<typeof rgb>,
+  ): void {
+    const safeText = safePdfText(text, font);
+    const size = fitTextSize(font, safeText, preferredSize, minimumSize, width);
+    const textWidth = font.widthOfTextAtSize(safeText, size);
+    this.page.drawText(safeText, {
+      x: x + Math.max(0, (width - textWidth) / 2),
+      y,
+      size,
+      font,
+      color,
+    });
+  }
+
+  private drawTemplateFooter(): void {
     const useEvenFooter =
       this.templateAssets.evenAndOddHeaders && this.pageNumber % 2 === 0;
     const footer = useEvenFooter
       ? this.templateAssets.evenFooter
       : this.templateAssets.defaultFooter;
-    const footerY = 15;
-    this.page.drawLine({
-      start: { x: this.margin, y: footerY + 25 },
-      end: { x: this.pageSize[0] - this.margin, y: footerY + 25 },
-      thickness: 0.6,
-      color: rgb(0.55, 0.58, 0.59),
+    const left = 30;
+    const contentWidth = this.pageSize[0] - left * 2;
+    const leftText = "Ruang para bintang membimbing secara online dengan target lulus";
+    const rightText = "Semangat belajar buat kalian semua!";
+    const rightWidth = this.regular.widthOfTextAtSize(rightText, 7.3);
+    const leftWidth = contentWidth - rightWidth - 14;
+    const leftSafe = safePdfText(leftText, this.regular);
+    const leftSize = fitTextSize(this.regular, leftSafe, 7.3, 5.5, leftWidth);
+    this.page.drawText(leftSafe, {
+      x: left,
+      y: 93,
+      size: leftSize,
+      font: this.regular,
+      color: rgb(0.2, 0.23, 0.26),
     });
-    const textWidth = Math.max(50, width - Math.min(115, footer.images.length * 12) - 8);
-    footer.lines.slice(0, 2).forEach((line, index) => {
-      const safeLine = safePdfText(line, this.regular);
-      const size = fitTextSize(this.regular, safeLine, 6.5, 5, textWidth);
-      this.page.drawText(safeLine, {
-        x: this.margin,
-        y: footerY + 12 - index * 9,
+    this.page.drawText(rightText, {
+      x: this.pageSize[0] - left - rightWidth,
+      y: 93,
+      size: 7.3,
+      font: this.regular,
+      color: rgb(0.2, 0.23, 0.26),
+    });
+
+    const quoteX = left;
+    const quoteY = 57;
+    const quoteWidth = contentWidth;
+    const quoteHeight = 24;
+    drawRoundedRectangle(
+      this.page,
+      quoteX,
+      quoteY,
+      quoteWidth,
+      quoteHeight,
+      4,
+      rgb(0.42, 0.45, 0.5),
+      0.65,
+    );
+    const quote =
+      "Seseorang yang berhenti belajar adalah orang lanjut usia, meskipun umurnya masih remaja, " +
+      "Seseorang yang tidak pernah berhenti belajar akan selamanya menjadi pemuda";
+    this.drawCenteredText(
+      quote,
+      quoteX + 6,
+      quoteY + 8.5,
+      quoteWidth - 12,
+      this.italic,
+      7.2,
+      5.2,
+      rgb(0.2, 0.23, 0.26),
+    );
+
+    const labels = [
+      "Ruangparabintang",
+      "Ruang Para Bintang",
+      "www.ruangparabintang.com",
+      "ruang para bintang",
+    ];
+    const groupWidth = contentWidth / labels.length;
+    labels.forEach((label, index) => {
+      const groupX = left + index * groupWidth;
+      const icon = footer.images[index];
+      let labelX = groupX;
+      let labelWidth = groupWidth;
+      if (icon) {
+        const boxSize = 12;
+        const scale = Math.min(boxSize / icon.width, boxSize / icon.height);
+        const imageWidth = icon.width * scale;
+        const imageHeight = icon.height * scale;
+        this.page.drawImage(icon, {
+          x: groupX + 2,
+          y: 19 + (boxSize - imageHeight) / 2,
+          width: imageWidth,
+          height: imageHeight,
+        });
+        labelX += 17;
+        labelWidth -= 19;
+      }
+      const safeLabel = safePdfText(label, this.regular);
+      const size = fitTextSize(this.regular, safeLabel, 6.8, 5, labelWidth);
+      this.page.drawText(safeLabel, {
+        x: labelX,
+        y: 22,
         size,
         font: this.regular,
-        color: rgb(0.28, 0.31, 0.32),
+        color: rgb(0.22, 0.26, 0.3),
       });
     });
-    let imageX = this.pageSize[0] - this.margin - 8;
-    for (const image of footer.images) {
-      if (imageX - 8 < this.margin + textWidth) break;
-      this.page.drawImage(image, {
-        x: imageX - 8,
-        y: footerY + 7,
-        width: 8,
-        height: 8,
-      });
-      imageX -= 12;
-    }
   }
 
   startNewPage(): void {
@@ -672,10 +776,8 @@ async function loadTemplateAssets(
   options: PdfOptions,
 ): Promise<TemplatePdfAssets> {
   const emptyAssets: TemplatePdfAssets = {
-    headerLines: [],
-    evenHeaderLines: [],
-    defaultFooter: { lines: [], images: [] },
-    evenFooter: { lines: [], images: [] },
+    defaultFooter: { images: [] },
+    evenFooter: { images: [] },
     evenAndOddHeaders: false,
   };
   const templateName = `template_${options.columns}col_${options.paperSize.toLowerCase()}.docx`;
@@ -720,14 +822,10 @@ async function loadTemplateAssets(
   const headerPart = references.get("header")?.default;
   const evenHeaderPart = references.get("header")?.even;
   const headerXml = headerPart ? zip.file(headerPart)?.asText() ?? "" : "";
-  const headerLines = extractTemplateHeaderLines(headerXml);
   const headerImages = headerPart
     ? await embedPartImages(document, zip, headerPart, headerXml)
     : [];
   const evenHeaderXml = evenHeaderPart ? zip.file(evenHeaderPart)?.asText() ?? "" : "";
-  const evenHeaderLines = evenHeaderPart
-    ? extractTemplateHeaderLines(evenHeaderXml)
-    : headerLines;
   const evenHeaderImages = evenHeaderPart
     ? await embedPartImages(document, zip, evenHeaderPart, evenHeaderXml)
     : [];
@@ -746,20 +844,10 @@ async function loadTemplateAssets(
   return {
     logo: headerImages[0] ?? evenHeaderImages[0],
     evenLogo: evenHeaderImages[0],
-    headerLines,
-    evenHeaderLines: evenHeaderLines.length > 0 ? evenHeaderLines : headerLines,
     defaultFooter,
     evenFooter,
     evenAndOddHeaders,
   };
-}
-
-function extractTemplateHeaderLines(xml: string): string[] {
-  return uniqueLines(
-    extractXmlText(xml).filter((text) =>
-      /SOAL PEMANTAPAN|BIMBEL FOKUS|SMA PLUS|RUANG\s*PARA\s*BINTANG|ruangpara/i.test(text),
-    ),
-  ).slice(0, 3);
 }
 
 async function loadFooterAssets(
@@ -768,21 +856,7 @@ async function loadFooterAssets(
   partName: string,
 ): Promise<FooterPdfAssets> {
   const xml = zip.file(partName)?.asText() ?? "";
-  const text = extractXmlText(xml);
-  const joined = text.join(" ");
-  const lines = joined.includes("Jl.Bunga Raya")
-    ? [
-        "Jl.Bunga Raya, Asam Kumbang Medan",
-        "Advanced Learning  |  stareducationmedan@yahoo.com",
-      ]
-    : joined.includes("membimbing secara online")
-      ? [
-          "Ruang para bintang membimbing secara online dengan target lulus",
-          "Semangat belajar buat kalian semua!",
-        ]
-      : uniqueLines(text).slice(0, 2);
   return {
-    lines,
     images: await embedPartImages(document, zip, partName, xml),
   };
 }
@@ -855,23 +929,29 @@ function getXmlAttribute(xml: string, name: string): string | undefined {
   return new RegExp(`(?:^|\\s)${escapedName}="([^"]*)"`).exec(xml)?.[1];
 }
 
-function extractXmlText(xml: string): string[] {
-  return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
-    .map((match) =>
-      match[1]
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'")
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
-    .filter(Boolean);
-}
-
-function uniqueLines(lines: string[]): string[] {
-  return [...new Set(lines)];
+function drawRoundedRectangle(
+  page: PDFPage,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+  borderColor: ReturnType<typeof rgb>,
+  borderWidth: number,
+  fillColor?: ReturnType<typeof rgb>,
+): void {
+  const r = Math.min(radius, width / 2, height / 2);
+  const path =
+    `M ${r} 0 H ${width - r} Q ${width} 0 ${width} ${r} ` +
+    `V ${height - r} Q ${width} ${height} ${width - r} ${height} ` +
+    `H ${r} Q 0 ${height} 0 ${height - r} V ${r} Q 0 0 ${r} 0 Z`;
+  page.drawSvgPath(path, {
+    x,
+    y,
+    borderColor,
+    borderWidth,
+    ...(fillColor ? { color: fillColor } : {}),
+  });
 }
 
 function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {

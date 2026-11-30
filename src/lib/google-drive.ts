@@ -13,15 +13,13 @@ const PDF_MIME = "application/pdf";
 
 export interface DriveUploadResult {
   links: DriveOutputLinks;
-  exportedPdf?: Buffer;
-  warning?: string;
 }
 
 export async function uploadExamOutputs(
   docxBuffer: Buffer,
   fileBaseName: string,
   options: DriveOutputOptions,
-  includePdfBuffer = false,
+  pdfBuffer?: Buffer,
 ): Promise<DriveUploadResult> {
   const safeBaseName = sanitizeDriveFileName(fileBaseName);
   try {
@@ -29,7 +27,7 @@ export async function uploadExamOutputs(
       docxBuffer,
       safeBaseName,
       options,
-      includePdfBuffer,
+      pdfBuffer,
     );
   } catch (error) {
     throw new Error(getUserFriendlyDriveError(error));
@@ -40,15 +38,17 @@ async function uploadExamOutputsToDrive(
   docxBuffer: Buffer,
   fileBaseName: string,
   options: DriveOutputOptions,
-  includePdfBuffer: boolean,
+  pdfBuffer?: Buffer,
 ): Promise<DriveUploadResult> {
   if (
     !options.exportDocx &&
     !options.exportGoogleDocs &&
-    !options.exportPdf &&
-    !includePdfBuffer
+    !options.exportPdf
   ) {
     throw new Error("Select at least one output format.");
+  }
+  if (options.exportPdf && !pdfBuffer) {
+    throw new Error("A generated PDF buffer is required when PDF export is selected.");
   }
 
   const drive = getDriveClient();
@@ -60,9 +60,6 @@ async function uploadExamOutputsToDrive(
     gdocsUrl: null,
     pdfUrl: null,
   };
-  const needsGoogleDocs =
-    options.exportGoogleDocs || options.exportPdf || includePdfBuffer;
-
   const docxUpload = options.exportDocx
     ? captureUpload(
         createDriveFile(
@@ -77,118 +74,49 @@ async function uploadExamOutputsToDrive(
         ),
       )
     : Promise.resolve({ file: null, error: null });
-  const googleDocsUpload =
-    needsGoogleDocs
+  const googleDocsUpload = options.exportGoogleDocs
+    ? captureUpload(
+        createDriveFile(
+          drive,
+          {
+            name: fileBaseName,
+            mimeType: GOOGLE_DOCS_MIME,
+            ...(parents ? { parents } : {}),
+          },
+          docxBuffer,
+          DOCX_MIME,
+        ),
+      )
+    : Promise.resolve({ file: null, error: null });
+  const pdfUpload =
+    options.exportPdf && pdfBuffer
       ? captureUpload(
           createDriveFile(
             drive,
             {
-              name: fileBaseName,
-              mimeType: GOOGLE_DOCS_MIME,
+              name: `${fileBaseName}.pdf`,
+              mimeType: PDF_MIME,
               ...(parents ? { parents } : {}),
             },
-            docxBuffer,
-            DOCX_MIME,
+            pdfBuffer,
+            PDF_MIME,
           ),
         )
       : Promise.resolve({ file: null, error: null });
 
-  const googleDocsResult = await googleDocsUpload;
-  if (googleDocsResult.error !== null) {
-    await docxUpload;
-    throw googleDocsResult.error;
-  }
-
-  const googleDocsFile = googleDocsResult.file;
-  let googleDocId: string | undefined;
-  if (googleDocsFile) {
-    if (!googleDocsFile.id) {
-      await docxUpload;
-      throw new Error("Google Drive did not return the Google Docs file ID.");
-    }
-    googleDocId = googleDocsFile.id;
-    if (options.exportGoogleDocs) links.gdocsUrl = getWebViewLink(googleDocsFile);
-  }
-
-  if (!googleDocId) {
-    const docxResult = await docxUpload;
-    if (docxResult.error !== null) throw docxResult.error;
-    if (docxResult.file) links.docxUrl = getWebViewLink(docxResult.file);
-    return { links };
-  }
-
-  let exportedPdf: Buffer | undefined;
-  let result: DriveUploadResult | undefined;
-  let operationError: unknown;
-  let cleanupError: unknown;
-  let operationFailed = false;
-  let cleanupFailed = false;
-  try {
-    const docxResult = await docxUpload;
-    if (docxResult.error !== null) throw docxResult.error;
-    if (docxResult.file) links.docxUrl = getWebViewLink(docxResult.file);
-
-    if (options.exportPdf || includePdfBuffer) {
-      exportedPdf = await exportGoogleDocPdf(drive, googleDocId);
-      if (options.exportPdf) {
-        const pdfFile = await createDriveFile(
-          drive,
-          {
-            name: `${fileBaseName}.pdf`,
-            mimeType: PDF_MIME,
-            ...(parents ? { parents } : {}),
-          },
-          exportedPdf,
-          PDF_MIME,
-        );
-        links.pdfUrl = getWebViewLink(pdfFile);
-      }
-    }
-
-    result = {
-      links,
-      ...(exportedPdf ? { exportedPdf } : {}),
-    };
-  } catch (error) {
-    operationError = error;
-    operationFailed = true;
-  } finally {
-    if (!options.exportGoogleDocs) {
-      try {
-        await drive.files.delete({ fileId: googleDocId, supportsAllDrives: true });
-      } catch (error) {
-        cleanupError = error;
-        cleanupFailed = true;
-      }
-    }
-  }
-  if (operationFailed) {
-    if (cleanupFailed) {
-      throw new Error(
-        `Google Drive export failed: ${getUserFriendlyDriveError(operationError)}. ` +
-          `Temporary Google Docs cleanup also failed: ${getUserFriendlyDriveError(cleanupError)}`,
-      );
-    }
-    throw operationError;
-  }
-  if (!result) {
-    throw new Error("Google Drive export completed without a result.");
-  }
-  if (cleanupFailed) {
-    result.warning = `Temporary Google Docs cleanup failed: ${getUserFriendlyDriveError(cleanupError)}`;
-  }
-  return result;
-}
-
-async function exportGoogleDocPdf(
-  drive: drive_v3.Drive,
-  googleDocId: string,
-): Promise<Buffer> {
-  const exported = await drive.files.export(
-    { fileId: googleDocId, mimeType: PDF_MIME },
-    { responseType: "arraybuffer" },
+  const [docxResult, googleDocsResult, pdfResult] = await Promise.all([
+    docxUpload,
+    googleDocsUpload,
+    pdfUpload,
+  ]);
+  const failedUpload = [docxResult, googleDocsResult, pdfResult].find(
+    (result) => result.error !== null,
   );
-  return Buffer.from(exported.data as ArrayBuffer);
+  if (failedUpload) throw failedUpload.error;
+  if (docxResult.file) links.docxUrl = getWebViewLink(docxResult.file);
+  if (googleDocsResult.file) links.gdocsUrl = getWebViewLink(googleDocsResult.file);
+  if (pdfResult.file) links.pdfUrl = getWebViewLink(pdfResult.file);
+  return { links };
 }
 
 function captureUpload(
