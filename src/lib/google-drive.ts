@@ -10,6 +10,9 @@ const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const GOOGLE_DOCS_MIME = "application/vnd.google-apps.document";
 const PDF_MIME = "application/pdf";
+const RTF_MIME = "application/rtf";
+
+type GoogleDocsExportMimeType = typeof DOCX_MIME | typeof RTF_MIME;
 
 export interface DriveUploadResult {
   links: DriveOutputLinks;
@@ -81,6 +84,65 @@ export function getDriveFileIdFromUrl(link: string): string | undefined {
       link,
     );
   return match?.[1];
+}
+
+export async function downloadDriveFile(fileId: string): Promise<Buffer> {
+  const drive = getDriveClient();
+  const { data } = await drive.files.get(
+    { fileId, alt: "media", supportsAllDrives: true },
+    { responseType: "stream" },
+  );
+  return readDriveStream(data);
+}
+
+export async function exportGoogleDocFile(
+  fileId: string,
+  mimeType: GoogleDocsExportMimeType,
+): Promise<Buffer> {
+  const drive = getDriveClient();
+  const { data } = await drive.files.export(
+    { fileId, mimeType },
+    { responseType: "stream" },
+  );
+  return readDriveStream(data);
+}
+
+export async function convertDriveDocxToRtf(fileId: string): Promise<Buffer> {
+  const drive = getDriveClient();
+  const docxBuffer = await downloadDriveFile(fileId);
+  const { data: temporaryDocument } = await drive.files.create({
+    requestBody: {
+      name: "NusaDoc temporary RTF export",
+      mimeType: GOOGLE_DOCS_MIME,
+    },
+    media: {
+      mimeType: DOCX_MIME,
+      body: Readable.from([docxBuffer]),
+    },
+    fields: "id",
+    supportsAllDrives: true,
+  });
+  const temporaryId = temporaryDocument.id;
+  if (!temporaryId) {
+    throw new Error("Google Drive did not return an ID for the temporary document.");
+  }
+
+  try {
+    return await exportGoogleDocFile(temporaryId, RTF_MIME);
+  } finally {
+    try {
+      await drive.files.delete({
+        fileId: temporaryId,
+        supportsAllDrives: true,
+      });
+    } catch (error) {
+      if (getDriveErrorStatus(error) !== 404) throw error;
+    }
+  }
+}
+
+export function isDriveFileNotFoundError(error: unknown): boolean {
+  return getDriveErrorStatus(error) === 404;
 }
 
 export async function uploadExamOutputs(
@@ -368,4 +430,18 @@ function getDriveErrorStatus(error: unknown): number | undefined {
     }
   }
   return undefined;
+}
+
+async function readDriveStream(stream: Readable): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    if (Buffer.isBuffer(chunk)) {
+      chunks.push(chunk);
+    } else if (typeof chunk === "string" || chunk instanceof Uint8Array) {
+      chunks.push(Buffer.from(chunk));
+    } else {
+      throw new Error("Google Drive returned an unsupported download stream chunk.");
+    }
+  }
+  return Buffer.concat(chunks);
 }

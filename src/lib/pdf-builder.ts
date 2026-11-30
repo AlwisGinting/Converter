@@ -122,7 +122,9 @@ export async function buildExamPdf(
 
   writer.addPage();
   writer.writeTemplateTitleBlock();
-  writer.writeSectionHeading("PILIHAN GANDA");
+  if (exam.pilihan_ganda.length > 0) {
+    writer.writeSectionHeading("PILIHAN GANDA");
+  }
   let previousPassage = "";
   for (const question of exam.pilihan_ganda) {
     const passage = question.passage?.trim() ?? "";
@@ -171,9 +173,16 @@ export async function buildExamPdf(
     }
   }
 
-  if (exam.essay.length > 0) {
-    writer.writeSectionHeading("ESSAY");
-    for (const question of exam.essay) {
+  const shortAnswerQuestions = exam.essay.filter(
+    (question) => question.tipe_soal === "isian_singkat",
+  );
+  const essayQuestions = exam.essay.filter(
+    (question) => question.tipe_soal !== "isian_singkat",
+  );
+  const writeEssayQuestions = async (
+    questions: typeof exam.essay,
+  ): Promise<void> => {
+    for (const question of questions) {
       const passage = question.passage?.trim() ?? "";
       if (passage && passage !== previousPassage) {
         writer.writeParagraph("Bacalah teks berikut untuk menjawab soal terkait:", {
@@ -204,6 +213,14 @@ export async function buildExamPdf(
         });
       }
     }
+  };
+  if (shortAnswerQuestions.length > 0) {
+    writer.writeSectionHeading("ISIAN SINGKAT");
+    await writeEssayQuestions(shortAnswerQuestions);
+  }
+  if (essayQuestions.length > 0) {
+    writer.writeSectionHeading("ESSAY");
+    await writeEssayQuestions(essayQuestions);
   }
 
   if (exam.kunci_jawaban?.length) {

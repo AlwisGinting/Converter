@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { isAllowedEmail } from "@/lib/auth";
+import { getAccountAccess } from "@/lib/auth";
 
 export async function middleware(request: NextRequest): Promise<NextResponse> {
   const pathname = request.nextUrl.pathname;
@@ -41,15 +41,38 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
 
   const { data, error } = await supabase.auth.getUser();
   const user = error ? null : data.user;
-  const isAuthorized = Boolean(user && isAllowedEmail(user.email));
-  if (isAuthorized) return supabaseResponse;
+  if (!user?.email) {
+    const response =
+      pathname === "/api" || pathname.startsWith("/api/")
+        ? NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+        : NextResponse.redirect(new URL("/login", request.url));
+    for (const cookie of supabaseResponse.cookies.getAll()) {
+      response.cookies.set(cookie);
+    }
+    return response;
+  }
 
-  if (user) await supabase.auth.signOut();
+  const access = getAccountAccess(user.email, user.app_metadata);
+  const canCheckAccount =
+    pathname === "/pending" || pathname === "/api/auth/status";
+  if (
+    access.role === "admin" ||
+    access.status === "approved" ||
+    canCheckAccount
+  ) {
+    if (pathname === "/pending" && access.status === "approved") {
+      return NextResponse.redirect(new URL("/", request.url));
+    }
+    return supabaseResponse;
+  }
 
   const response =
     pathname === "/api" || pathname.startsWith("/api/")
-      ? NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-      : NextResponse.redirect(new URL("/login", request.url));
+      ? NextResponse.json(
+          { error: "Account access is not approved.", status: access.status },
+          { status: 403 },
+        )
+      : NextResponse.redirect(new URL("/pending", request.url));
 
   for (const cookie of supabaseResponse.cookies.getAll()) {
     response.cookies.set(cookie);

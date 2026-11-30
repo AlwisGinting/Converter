@@ -9,8 +9,8 @@ export default function LoginForm({ errorCode }: { errorCode: string | null }) {
   const [errorMessage, setErrorMessage] = useState("");
 
   const queryError =
-    errorCode === "unauthorized"
-      ? "Akun Google ini belum terdaftar dalam daftar akses NusaDoc. Hubungi administrator untuk meminta akses."
+    errorCode === "account_setup_failed"
+      ? "Status akun tidak dapat disiapkan. Silakan coba kembali atau hubungi administrator."
       : errorCode
         ? "Login Google gagal atau sesi tidak dapat diverifikasi. Silakan coba kembali."
         : "";

@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { buildExamDocx } from "@/lib/docx-builder";
 import { buildExamPdf } from "@/lib/pdf-builder";
-import { extractExamFromPdf, getExamPdfPageCount } from "@/lib/gemini-parser";
+import { getExamPdfPageCount } from "@/lib/gemini-parser";
+import {
+  extractExamFromInput,
+  isPdfInput,
+  isSupportedExamInput,
+} from "@/lib/extractor";
 import { cropQuestionImages } from "@/lib/image-cropper";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
@@ -40,7 +45,7 @@ export async function POST(request: Request): Promise<Response> {
   const fileValues = uploadedFiles.length > 0 ? uploadedFiles : legacyFile ? [legacyFile] : [];
   const files = fileValues.filter((value): value is File => value instanceof File);
   if (fileValues.length === 0 || files.length !== fileValues.length) {
-    return NextResponse.json({ error: "Pilih setidaknya satu file PDF." }, { status: 400 });
+    return NextResponse.json({ error: "Pilih setidaknya satu file soal." }, { status: 400 });
   }
   const emptyFile = files.find((file) => file.size === 0);
   if (emptyFile) {
@@ -49,14 +54,20 @@ export async function POST(request: Request): Promise<Response> {
       { status: 400 },
     );
   }
-  const invalidFile = files.find(
-    (file) =>
-      file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"),
-  );
+  const invalidFile = files.find((file) => !isSupportedExamInput(file.name));
   if (invalidFile) {
     return NextResponse.json(
-      { error: `File "${invalidFile.name}" bukan PDF.` },
+      {
+        error: `Format "${invalidFile.name}" tidak didukung. Gunakan PDF, DOCX, DOC, TXT, JPG, PNG, atau WEBP.`,
+      },
       { status: 415 },
+    );
+  }
+  const oversizedFile = files.find((file) => file.size > 20 * 1024 * 1024);
+  if (oversizedFile) {
+    return NextResponse.json(
+      { error: `File "${oversizedFile.name}" melebihi batas ukuran 20 MB.` },
+      { status: 413 },
     );
   }
 
@@ -133,12 +144,13 @@ export async function POST(request: Request): Promise<Response> {
 
   const titleValue = formData.get("title");
   const title = typeof titleValue === "string" ? titleValue.trim() : "";
-  const pdfBuffers = await Promise.all(
+  const inputBuffers = await Promise.all(
     files.map(async (file) => Buffer.from(await file.arrayBuffer())),
   );
   try {
     await Promise.all(
-      pdfBuffers.map(async (buffer, index) => {
+      inputBuffers.map(async (buffer, index) => {
+        if (!isPdfInput(files[index].name)) return;
         let pageCount: number;
         try {
           pageCount = await getExamPdfPageCount(buffer);
@@ -180,17 +192,16 @@ export async function POST(request: Request): Promise<Response> {
             send({
               type: "progress",
               step: 0,
-              label: `Membaca ${files.length} PDF dan menyiapkan ekstraksi`,
+              label: `Membaca ${files.length} file dan menyiapkan ekstraksi`,
             });
             const exams = await Promise.all(
-              pdfBuffers.map(async (buffer, index) => {
+              inputBuffers.map(async (buffer, index) => {
                 send({
                   type: "progress",
                   step: 1,
                   label: `Mengekstrak ${index + 1}/${files.length}: ${files[index].name}`,
                 });
-                const exam = await extractExamFromPdf(buffer);
-                return cropExamImages(buffer, exam);
+                return extractAndCropExam(buffer, files[index]);
               }),
             );
             const mergedExam = mergeParsedExams(exams, title);
@@ -223,7 +234,7 @@ export async function POST(request: Request): Promise<Response> {
             send({
               type: "progress",
               step: 0,
-              label: `Membaca ${files.length} PDF dan menyiapkan ekstraksi`,
+              label: `Membaca ${files.length} file dan menyiapkan ekstraksi`,
             });
             send({
               type: "progress",
@@ -235,10 +246,7 @@ export async function POST(request: Request): Promise<Response> {
                 try {
                   return {
                     success: true as const,
-                    exam: await cropExamImages(
-                      pdfBuffers[index],
-                      await extractExamFromPdf(pdfBuffers[index]),
-                    ),
+                    exam: await extractAndCropExam(inputBuffers[index], file),
                   };
                 } catch (error) {
                   return {
@@ -251,7 +259,7 @@ export async function POST(request: Request): Promise<Response> {
             send({
               type: "progress",
               step: 2,
-              label: "Menyusun dokumen untuk setiap PDF",
+              label: "Menyusun dokumen untuk setiap file",
             });
             send({
               type: "progress",
@@ -266,7 +274,7 @@ export async function POST(request: Request): Promise<Response> {
                 if (!extraction.success) {
                   return failedResult(files[index].name, extraction.error);
                 }
-                const sourceTitle = files[index].name.replace(/\.pdf$/i, "").trim();
+                const sourceTitle = files[index].name.replace(/\.[^.]+$/, "").trim();
                 const documentTitle =
                   files.length > 1
                     ? `${title || extraction.exam.judul_dokumen || "Soal"} - ${sourceTitle}`
@@ -326,6 +334,14 @@ async function cropExamImages(pdfBuffer: Buffer, exam: ParsedExam): Promise<Pars
     pilihan_ganda: questions.slice(0, multipleChoiceCount) as ParsedExam["pilihan_ganda"],
     essay: questions.slice(multipleChoiceCount) as ParsedExam["essay"],
   };
+}
+
+async function extractAndCropExam(
+  buffer: Buffer,
+  file: File,
+): Promise<ParsedExam> {
+  const exam = await extractExamFromInput(buffer, file.name);
+  return isPdfInput(file.name) ? cropExamImages(buffer, exam) : exam;
 }
 
 async function buildAndSaveExam({

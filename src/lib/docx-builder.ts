@@ -69,7 +69,23 @@ export async function buildExamDocx(
   zip.file("word/document.xml", normalizedDocumentXml);
   const passageTracker = { previous: "" };
   const questionsXml = buildMultipleChoiceXml(safeExam, passageTracker, imageDrawings);
-  const essayXml = buildEssayXml(safeExam, passageTracker, imageDrawings);
+  const shortAnswerQuestions = safeExam.essay.filter(
+    (question) => question.tipe_soal === "isian_singkat",
+  );
+  const essayQuestions = safeExam.essay.filter(
+    (question) => question.tipe_soal !== "isian_singkat",
+  );
+  const shortAnswerXml = buildEssayXml(
+    { ...safeExam, essay: shortAnswerQuestions },
+    passageTracker,
+    imageDrawings,
+  );
+  const essayXml = buildEssayXml(
+    { ...safeExam, essay: essayQuestions },
+    passageTracker,
+    imageDrawings,
+  );
+  const allEssayXml = buildEssayXml(safeExam, { previous: "" }, imageDrawings);
   const answerKeyXml = buildAnswerKeyXml(safeExam.kunci_jawaban ?? []);
 
   let outputZip = zip;
@@ -93,7 +109,7 @@ export async function buildExamDocx(
         questions: safeExam.pilihan_ganda,
         essay: safeExam.essay,
         questionsXml: hasQuestionLoop ? questionsXml : "",
-        essayXml: hasQuestionLoop ? essayXml : "",
+        essayXml: hasQuestionLoop ? allEssayXml : "",
       });
       outputZip = document.getZip();
     } catch (error) {
@@ -112,12 +128,15 @@ export async function buildExamDocx(
   const additionalContent = [
     ...(!hasQuestionLoop
       ? [
-      ...(safeExam.pilihan_ganda.length > 0
-        ? [sectionHeading("PILIHAN GANDA"), questionsXml]
-        : []),
-      ...(safeExam.essay.length > 0
-        ? [sectionHeading("ESSAY"), essayXml]
-        : []),
+          ...(safeExam.pilihan_ganda.length > 0
+            ? [sectionHeading("PILIHAN GANDA"), questionsXml]
+            : []),
+          ...(shortAnswerQuestions.length > 0
+            ? [sectionHeading("ISIAN SINGKAT"), shortAnswerXml]
+            : []),
+          ...(essayQuestions.length > 0
+            ? [sectionHeading("ESSAY"), essayXml]
+            : []),
         ]
       : []),
     ...(safeExam.kunci_jawaban?.length ? [answerKeyXml] : []),

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Circle,
   CloudUpload,
+  Download,
   FileCheck2,
   FileText,
   FlaskConical,
@@ -43,13 +44,16 @@ import type {
 import { createClient } from "@/lib/supabase/client";
 
 type StepMessage = { type: "progress"; step: number; label: string };
+type HistoryDownloadFormat = "docx" | "doc" | "pdf";
+type PendingAccount = { id: string; email: string; created_at: string };
+type ApprovalAction = "approve" | "reject";
 type StreamMessage =
   | StepMessage
   | { type: "complete"; result: ConversionBatchResult }
   | { type: "error"; message: string };
 
 const steps = [
-  "Mengunggah & membaca PDF",
+  "Mengunggah & membaca file",
   "Mengekstrak soal & rumus LaTeX",
   "Menyusun template perusahaan",
   "Menyimpan ke Google Drive",
@@ -57,8 +61,12 @@ const steps = [
 
 export default function Dashboard({
   initialHistories,
+  initialUserEmail,
+  isAdmin,
 }: {
   initialHistories: ConversionHistory[];
+  initialUserEmail: string;
+  isAdmin: boolean;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [outputMode, setOutputMode] = useState<ConversionOutputMode>("separate");
@@ -84,8 +92,13 @@ export default function Dashboard({
   const [historyError, setHistoryError] = useState("");
   const [historyActionError, setHistoryActionError] = useState("");
   const [deletingHistoryId, setDeletingHistoryId] = useState<string | null>(null);
+  const [downloadingHistoryKey, setDownloadingHistoryKey] = useState<string | null>(null);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
-  const [userEmail, setUserEmail] = useState("");
+  const [userEmail, setUserEmail] = useState(initialUserEmail);
+  const [pendingUsers, setPendingUsers] = useState<PendingAccount[]>([]);
+  const [pendingUsersError, setPendingUsersError] = useState("");
+  const [isLoadingPendingUsers, setIsLoadingPendingUsers] = useState(false);
+  const [updatingPendingUserId, setUpdatingPendingUserId] = useState<string | null>(null);
   const [driveAuthMode, setDriveAuthMode] = useState<DriveAuthMode>("not_configured");
   const [driveStatusError, setDriveStatusError] = useState("");
   const [authError, setAuthError] = useState("");
@@ -161,6 +174,59 @@ export default function Dashboard({
     }
   }, []);
 
+  const loadPendingUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    setIsLoadingPendingUsers(true);
+    try {
+      const response = await fetch("/api/admin/users", { cache: "no-store" });
+      const data = (await response.json()) as {
+        users?: PendingAccount[];
+        error?: string;
+      };
+      if (!response.ok) throw new Error(data.error || "Inbox persetujuan tidak dapat dimuat.");
+      setPendingUsers(data.users ?? []);
+      setPendingUsersError("");
+    } catch (error) {
+      setPendingUsersError(
+        error instanceof Error ? error.message : "Inbox persetujuan tidak dapat dimuat.",
+      );
+    } finally {
+      setIsLoadingPendingUsers(false);
+    }
+  }, [isAdmin]);
+
+  const updatePendingUser = useCallback(
+    async (user: PendingAccount, action: ApprovalAction) => {
+      if (
+        action === "reject" &&
+        !window.confirm(`Tolak akses akun ${user.email}?`)
+      ) {
+        return;
+      }
+
+      setUpdatingPendingUserId(user.id);
+      setPendingUsersError("");
+      try {
+        const response = await fetch("/api/admin/users", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: user.id, action }),
+        });
+        const data = (await response.json()) as { error?: string; status?: string };
+        if (!response.ok) throw new Error(data.error || "Status akun tidak dapat diperbarui.");
+        setPendingUsers((current) => current.filter((entry) => entry.id !== user.id));
+      } catch (error) {
+        setPendingUsersError(
+          error instanceof Error ? error.message : "Status akun tidak dapat diperbarui.",
+        );
+        await loadPendingUsers();
+      } finally {
+        setUpdatingPendingUserId(null);
+      }
+    },
+    [loadPendingUsers],
+  );
+
   const deleteHistory = useCallback(
     async (item: ConversionHistory) => {
       if (
@@ -200,21 +266,63 @@ export default function Dashboard({
     [loadHistories],
   );
 
+  const downloadHistoryFile = useCallback(
+    async (item: ConversionHistory, format: HistoryDownloadFormat) => {
+      const requestKey = `${item.id}:${format}`;
+      setDownloadingHistoryKey(requestKey);
+      setHistoryActionError("");
+      try {
+        const query = new URLSearchParams({ id: item.id, format });
+        const response = await fetch(`/api/history/download?${query}`, {
+          cache: "no-store",
+        });
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!response.ok || contentType.includes("application/json")) {
+          const data = (await response.json()) as { error?: string };
+          if (response.status === 404) await loadHistories();
+          throw new Error(data.error || "File tidak dapat diunduh.");
+        }
+
+        const contentDisposition = response.headers.get("content-disposition") ?? "";
+        const encodedFilename = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition)?.[1];
+        const filename = encodedFilename
+          ? decodeURIComponent(encodedFilename)
+          : `${item.document_title}.${format === "doc" ? "rtf" : format}`;
+        const downloadUrl = URL.createObjectURL(await response.blob());
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      } catch (error) {
+        setHistoryActionError(
+          error instanceof Error ? error.message : "File tidak dapat diunduh.",
+        );
+      } finally {
+        setDownloadingHistoryKey(null);
+      }
+    },
+    [loadHistories],
+  );
+
   useEffect(() => {
     void loadHistories();
   }, [loadHistories]);
 
+  useEffect(() => {
+    if (isAdmin) void loadPendingUsers();
+  }, [isAdmin, loadPendingUsers]);
+
   const addFiles = (candidates: FileList | File[]) => {
     const selected = Array.from(candidates);
     if (selected.length === 0) return;
-    const validFiles = selected.filter(
-      (candidate) =>
-        candidate.type === "application/pdf" || candidate.name.toLowerCase().endsWith(".pdf"),
-    );
+    const validFiles = selected.filter((candidate) => isSupportedInputFilename(candidate.name));
     const invalidFiles = selected.filter((candidate) => !validFiles.includes(candidate));
     setFiles((current) => [...current, ...validFiles]);
     if (invalidFiles.length > 0) {
-      setErrorMessage(`File bukan PDF: ${invalidFiles.map((item) => item.name).join(", ")}`);
+      setErrorMessage(`Format file tidak didukung: ${invalidFiles.map((item) => item.name).join(", ")}`);
     } else {
       setErrorMessage("");
     }
@@ -236,7 +344,7 @@ export default function Dashboard({
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (files.length === 0) {
-      setErrorMessage("Pilih setidaknya satu PDF soal terlebih dahulu.");
+      setErrorMessage("Pilih setidaknya satu file soal terlebih dahulu.");
       return;
     }
     const hasDriveOutput = exportDocx || exportGoogleDocs || exportPdf;
@@ -309,14 +417,14 @@ export default function Dashboard({
     } catch (error) {
       setStatus("error");
       setErrorMessage(
-        error instanceof Error ? error.message : "Terjadi kesalahan saat mengonversi PDF.",
+        error instanceof Error ? error.message : "Terjadi kesalahan saat mengonversi file.",
       );
     }
   };
 
   const onPreview = async () => {
     if (files.length === 0) {
-      setPreviewError("Pilih setidaknya satu PDF soal terlebih dahulu.");
+      setPreviewError("Pilih setidaknya satu file soal terlebih dahulu.");
       return;
     }
 
@@ -480,7 +588,7 @@ export default function Dashboard({
               Dokumen ujian, siap distandardisasi
             </div>
             <h1 className="max-w-3xl text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
-              Ubah PDF soal menjadi dokumen yang{" "}
+              Ubah soal dari berbagai format menjadi dokumen yang{" "}
               <span className="text-teal">rapi dan siap dibagikan.</span>
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
@@ -499,17 +607,19 @@ export default function Dashboard({
               <div className="mb-5 flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold">File sumber</h2>
-                  <p className="mt-1 text-sm text-muted">Unggah naskah ujian dalam format PDF.</p>
+                  <p className="mt-1 text-sm text-muted">
+                    Unggah naskah ujian dalam format PDF, Word, teks, atau gambar.
+                  </p>
                 </div>
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-muted">
-                  PDF
+                  MULTI-FORMAT
                 </span>
               </div>
 
               <input
                 ref={inputRef}
                 type="file"
-                accept="application/pdf,.pdf"
+                accept=".pdf,.docx,.doc,.txt,.jpg,.jpeg,.png,.webp"
                 multiple
                 className="sr-only"
                 onChange={(event) => {
@@ -544,7 +654,7 @@ export default function Dashboard({
                       <FileText size={23} />
                     </span>
                     <span className="text-sm font-semibold">
-                      {files.length} PDF dipilih · klik untuk menambah file
+                      {files.length} file dipilih · klik untuk menambah file
                     </span>
                   </>
                 ) : (
@@ -552,8 +662,10 @@ export default function Dashboard({
                     <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-teal shadow-sm">
                       <CloudUpload size={23} />
                     </span>
-                    <span className="text-sm font-semibold">Tarik PDF ke sini atau pilih file</span>
-                    <span className="mt-1 text-xs text-muted">Hanya file PDF yang didukung</span>
+                    <span className="text-sm font-semibold">Tarik file soal ke sini atau pilih file</span>
+                    <span className="mt-1 text-xs text-muted">
+                      PDF, DOCX, DOC, TXT, JPG, PNG, atau WEBP
+                    </span>
                   </>
                 )}
               </button>
@@ -591,7 +703,7 @@ export default function Dashboard({
                 className="mt-3 inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-muted transition hover:border-teal/35 hover:text-teal"
               >
                 <Plus size={14} />
-                Tambah file PDF
+                Tambah file
               </button>
             </section>
 
@@ -600,7 +712,7 @@ export default function Dashboard({
                 <fieldset>
                   <legend className="text-sm font-semibold">Mode keluaran</legend>
                   <p className="mt-1 text-xs leading-5 text-muted">
-                    Pilih apakah setiap PDF dibuat sendiri atau digabung menjadi satu dokumen.
+                    Pilih apakah setiap file dibuat sendiri atau digabung menjadi satu dokumen.
                   </p>
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
                     <ChoiceButton
@@ -632,7 +744,7 @@ export default function Dashboard({
                   type="text"
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
-                  placeholder="Otomatis dari PDF jika dikosongkan"
+                  placeholder="Otomatis dari file jika dikosongkan"
                   maxLength={180}
                   className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-teal focus:ring-4 focus:ring-teal/10"
                 />
@@ -850,7 +962,7 @@ export default function Dashboard({
               </ol>
               {status === "idle" && (
                 <p className="mt-6 rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-5 text-muted">
-                  Pilih PDF dan format keluaran untuk memulai.
+                  Pilih file soal dan format keluaran untuk memulai.
                 </p>
               )}
               {status === "error" && (
@@ -877,6 +989,80 @@ export default function Dashboard({
               />
             ))}
 
+            {isAdmin && (
+              <section className="rounded-3xl border border-amber-200 bg-white p-5 shadow-card sm:p-6">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold">Inbox Persetujuan Akun</h2>
+                    <p className="mt-1 text-sm text-muted">
+                      Tinjau akun baru yang menunggu akses.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadPendingUsers()}
+                    disabled={isLoadingPendingUsers || updatingPendingUserId !== null}
+                    aria-label="Muat ulang inbox persetujuan"
+                    className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      size={16}
+                      className={isLoadingPendingUsers ? "animate-spin" : ""}
+                    />
+                  </button>
+                </div>
+                {pendingUsersError && (
+                  <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                    {pendingUsersError}
+                  </p>
+                )}
+                {pendingUsers.length === 0 ? (
+                  <p className="mt-5 rounded-2xl bg-slate-50 px-4 py-5 text-center text-sm text-muted">
+                    {isLoadingPendingUsers
+                      ? "Memuat akun pending..."
+                      : "Tidak ada akun yang menunggu persetujuan."}
+                  </p>
+                ) : (
+                  <ul className="mt-5 space-y-3">
+                    {pendingUsers.map((pendingUser) => (
+                      <li
+                        key={pendingUser.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-100 p-3"
+                      >
+                        <span className="min-w-0 break-all text-sm font-medium text-slate-800">
+                          {pendingUser.email}
+                        </span>
+                        <span className="flex shrink-0 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void updatePendingUser(pendingUser, "approve")}
+                            disabled={updatingPendingUserId !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            {updatingPendingUserId === pendingUser.id ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <Check size={14} />
+                            )}
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void updatePendingUser(pendingUser, "reject")}
+                            disabled={updatingPendingUserId !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50"
+                          >
+                            <X size={14} />
+                            Tolak
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
               <div className="flex items-start justify-between">
                 <div>
@@ -886,7 +1072,11 @@ export default function Dashboard({
                 <button
                   type="button"
                   onClick={() => void loadHistories()}
-                  disabled={isLoadingHistory || deletingHistoryId !== null}
+                  disabled={
+                    isLoadingHistory ||
+                    deletingHistoryId !== null ||
+                    downloadingHistoryKey !== null
+                  }
                   aria-label="Muat ulang riwayat"
                   className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
                 >
@@ -917,8 +1107,23 @@ export default function Dashboard({
                       key={item.id}
                       item={item}
                       onDelete={() => void deleteHistory(item)}
+                      onDownload={(format) => void downloadHistoryFile(item, format)}
                       isDeleting={deletingHistoryId === item.id}
-                      isDeleteDisabled={deletingHistoryId !== null}
+                      isDeleteDisabled={
+                        deletingHistoryId !== null || downloadingHistoryKey !== null
+                      }
+                      downloadingFormat={
+                        downloadingHistoryKey === `${item.id}:docx`
+                          ? "docx"
+                          : downloadingHistoryKey === `${item.id}:doc`
+                            ? "doc"
+                            : downloadingHistoryKey === `${item.id}:pdf`
+                              ? "pdf"
+                              : null
+                      }
+                      isDownloadDisabled={
+                        downloadingHistoryKey !== null || deletingHistoryId !== null
+                      }
                     />
                   ))}
                 </div>
@@ -1793,6 +1998,10 @@ function AutoResizeTextarea({
   );
 }
 
+function isSupportedInputFilename(filename: string): boolean {
+  return /\.(?:pdf|docx|doc|txt|jpe?g|png|webp)$/i.test(filename);
+}
+
 function isCorrectOption(
   answer: string,
   option: OptionLabel,
@@ -2042,19 +2251,41 @@ function ResultLink({ href, label }: { href: string; label: string }) {
 function HistoryItem({
   item,
   onDelete,
+  onDownload,
   isDeleting,
   isDeleteDisabled,
+  downloadingFormat,
+  isDownloadDisabled,
 }: {
   item: ConversionHistory;
   onDelete: () => void;
+  onDownload: (format: HistoryDownloadFormat) => void;
   isDeleting: boolean;
   isDeleteDisabled: boolean;
+  downloadingFormat: HistoryDownloadFormat | null;
+  isDownloadDisabled: boolean;
 }) {
-  const links = [
-    ["DOCX", item.docx_url],
-    ["Docs", item.gdocs_url],
-    ["PDF", item.pdf_url],
-  ].filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  const downloadFormats: {
+    format: HistoryDownloadFormat;
+    label: string;
+    available: boolean;
+  }[] = [
+    {
+      format: "docx",
+      label: "Unduh DOCX",
+      available: Boolean(item.docx_url || item.gdocs_url),
+    },
+    {
+      format: "doc",
+      label: "Unduh DOC/RTF",
+      available: Boolean(item.docx_url || item.gdocs_url),
+    },
+    {
+      format: "pdf",
+      label: "Unduh PDF",
+      available: Boolean(item.pdf_url),
+    },
+  ];
 
   return (
     <article className="rounded-xl border border-slate-100 px-3 py-3">
@@ -2063,28 +2294,10 @@ function HistoryItem({
           <h3 className="truncate text-sm font-semibold">{item.document_title}</h3>
           <p className="mt-1 truncate text-xs text-muted">{item.original_filename}</p>
         </div>
-        <span className="shrink-0 rounded-full bg-teal/5 px-2 py-1 text-[10px] font-semibold text-teal">
-          {item.columns_layout} kolom · {item.paper_size}
-        </span>
-      </div>
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="text-[11px] text-slate-400">
-          {new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(
-            new Date(item.created_at),
-          )}
-        </span>
-        <div className="flex items-center gap-2">
-          {links.map(([label, href]) => (
-            <a
-              key={label}
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              className="text-[11px] font-semibold text-teal hover:underline"
-            >
-              {label}
-            </a>
-          ))}
+        <div className="flex shrink-0 items-center gap-1">
+          <span className="rounded-full bg-teal/5 px-2 py-1 text-[10px] font-semibold text-teal">
+            {item.columns_layout} kolom · {item.paper_size}
+          </span>
           <button
             type="button"
             onClick={onDelete}
@@ -2099,6 +2312,33 @@ function HistoryItem({
               <Trash2 size={14} />
             )}
           </button>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-slate-400">
+          {new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(
+            new Date(item.created_at),
+          )}
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {downloadFormats.map(({ format, label, available }) => (
+            <button
+              key={format}
+              type="button"
+              onClick={() => onDownload(format)}
+              disabled={!available || isDownloadDisabled}
+              aria-label={label}
+              title={available ? label : `${label}: file tidak tersedia`}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-teal transition hover:border-teal/30 hover:bg-teal/[0.03] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {downloadingFormat === format ? (
+                <LoaderCircle className="animate-spin" size={13} />
+              ) : (
+                <Download size={13} />
+              )}
+              {label}
+            </button>
+          ))}
         </div>
       </div>
     </article>

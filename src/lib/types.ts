@@ -16,6 +16,7 @@ export type ExamQuestionType =
   | "pilihan_ganda"
   | "pilihan_ganda_kompleks"
   | "benar_salah"
+  | "isian_singkat"
   | "essay";
 
 export interface TrueFalseStatement {

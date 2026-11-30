@@ -8,10 +8,10 @@ Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan 
 1. Abaikan dan buang total seluruh header/kop surat berulang di bagian atas setiap halaman (termasuk nama lembaga, label seperti "PAKET 2", dan teks sejenis), footer berulang di bagian bawah halaman, nomor halaman, serta watermark.
 2. Abaikan dan buang teks watermark diagonal atau berulang di tengah halaman, terutama URL promosi seperti "www.ruangparabintang.com" atau URL serupa; jangan pernah menganggap teks semacam itu sebagai isi soal.
 3. Ekstrak seluruh wacana/bacaan pengantar dan semua isi tabel data secara utuh ke field passage pada soal pertama yang merujuknya. Untuk tabel angka (termasuk tabel data ekonomi seperti konsumsi barang), salin semua baris dan nilai ke dalam baris teks rapi dengan label dan nama kolom tetap jelas; contohnya: "Beras: P0=10.000, Q0=5, Pn=12.000". Jangan memecah atau membuang baris, label, nilai, satuan, maupun judul kolom. Soal berikutnya yang merujuk bacaan yang sama tidak perlu mengulang passage.
-4. Perbaiki teks yang terpotong baris atau salah spasi akibat layout PDF kolom ganda. Koreksi typo OCR bahasa Indonesia atau simbol kimia umum jika konteksnya jelas, misalnya "meruopakan" menjadi "merupakan", "gugas" menjadi "gugus", "gulatamt" menjadi "glutamat", "planick" menjadi "Planck", "Mansuia" menjadi "Manusia", "Za" menjadi "Zn", dan "jumla" menjadi "jumlah"; benahi juga kapitalisasi kata di tengah kalimat seperti "Ketika" menjadi "ketika". Jangan mengubah angka, simbol, singkatan, maupun istilah yang belum pasti.
+4. Perbaiki teks yang terpotong baris atau salah spasi akibat layout kolom ganda atau pemformatan dokumen. Koreksi typo OCR bahasa Indonesia atau simbol kimia umum jika konteksnya jelas, misalnya "meruopakan" menjadi "merupakan", "gugas" menjadi "gugus", "gulatamt" menjadi "glutamat", "planick" menjadi "Planck", "Mansuia" menjadi "Manusia", "Za" menjadi "Zn", dan "jumla" menjadi "jumlah"; benahi juga kapitalisasi kata di tengah kalimat seperti "Ketika" menjadi "ketika". Jangan mengubah angka, simbol, singkatan, maupun istilah yang belum pasti.
 5. Jangan keluarkan sintaks LaTeX mentah, tanda dolar, atau kata-kata yang mengeja format seperti "subscript" atau "superscript". Tulis rumus sebagai teks Unicode bersih yang siap cetak di Word: gunakan ×, ÷, ±, ≈, ≠, ≤, ≥, √, π, α, β, γ, Δ, θ, λ, μ, ρ, Σ, Ω, ° serta superscript/subscript Unicode seperti ², ³, ⁻¹, ₀, ₁, ₂, ₃, ₄, ₖ. Ubah notasi verbal seperti "E subscript k" menjadi simbol langsung "Eₖ"; gunakan karakter Unicode yang sesuai tanpa kata "subscript"/"superscript". Contoh: H₂O, CO₂, 10⁻³ m/s², x² + 2x - 3 = 0, dan pecahan sebagai (a + b) / c. Hindari $...$, \\frac, \\sqrt, \\times, \\alpha, ^{2}, dan _{2}.
 6. Isi gambar_bbox HANYA jika soal benar-benar memiliki grafik, diagram, peta, atau ilustrasi visual yang perlu disisipkan. Jangan isi bbox untuk teks biasa, tabel teks, simbol, atau rumus. Jika ada objek visual, gunakan kotak ternormalisasi skala 0–1000: {page, ymin, xmin, ymax, xmax}. page adalah nomor halaman 1-based di dalam PDF yang dilampirkan pada permintaan ini. Batas kotak harus mengurung objek visual saja, bukan seluruh halaman. Tetap isi catatan_gambar dengan deskripsi singkat sebagai fallback jika gambar tidak dapat dipotong.
-7. Isi tipe_soal dengan salah satu "pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", atau "essay" sesuai bentuk soal. Untuk tabel Benar/Salah, ekstrak setiap pernyataan ke pernyataan_bs sebagai {teks, kunci?}; isi kunci hanya jika jawaban memang tercetak pada kunci jawaban sumber.
+7. Isi tipe_soal dengan salah satu "pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "isian_singkat", atau "essay" sesuai bentuk soal. Masukkan soal isian singkat dan uraian ke array essay dengan tipe_soal yang sesuai. Untuk tabel Benar/Salah, ekstrak setiap pernyataan ke pernyataan_bs sebagai {teks, kunci?}; isi kunci hanya jika jawaban memang tercetak pada kunci jawaban sumber.
 8. Jika terdapat kunci jawaban atau pembahasan di bagian akhir PDF, ekstrak ke kunci_jawaban pada level root sebagai array {nomor, jawaban, pembahasan?}. Jangan menebak jawaban yang tidak tersedia.
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
@@ -24,6 +24,20 @@ const discoveryTimeoutMs = 5_000;
 const totalExtractionBudgetMs = 50_000;
 const maxModelsPerBatch = 3;
 const modelListCacheTtlMs = 10 * 60 * 1000;
+const maxTextInputLength = 80_000;
+
+type GeminiInput =
+  | {
+      kind: "inline";
+      mimeType: string;
+      data: string;
+      prompt: string;
+    }
+  | {
+      kind: "text";
+      text: string;
+      prompt: string;
+    };
 
 let modelListCache: {
   apiKey: string;
@@ -68,7 +82,7 @@ const responseSchema = {
           },
           tipe_soal: {
             type: Type.STRING,
-            enum: ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "essay"],
+            enum: ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "isian_singkat", "essay"],
           },
           pernyataan_bs: {
             type: Type.ARRAY,
@@ -108,7 +122,7 @@ const responseSchema = {
           },
           tipe_soal: {
             type: Type.STRING,
-            enum: ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "essay"],
+            enum: ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "isian_singkat", "essay"],
           },
           pernyataan_bs: {
             type: Type.ARRAY,
@@ -189,6 +203,56 @@ export async function extractExamFromPdf(pdf: Buffer): Promise<ParsedExam> {
   return ensureQuestionsDetected(mergeChunkExams(exams));
 }
 
+export async function extractExamFromText(text: string): Promise<ParsedExam> {
+  const normalizedText = text.trim();
+  if (!normalizedText) throw new Error("File tidak memuat teks yang dapat dibaca.");
+  if (normalizedText.length > maxTextInputLength) {
+    throw new Error("Teks dokumen terlalu panjang. Batasi unggahan hingga 80.000 karakter.");
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured.");
+  const ai = new GoogleGenAI({ apiKey });
+  return ensureQuestionsDetected(
+    await generateWithFallback(
+      ai,
+      {
+        kind: "text",
+        text: normalizedText,
+        prompt: "Ekstrak seluruh soal dari teks dokumen ini sesuai instruksi dan skema.",
+      },
+      Date.now() + totalExtractionBudgetMs,
+      apiKey,
+    ),
+  );
+}
+
+export async function extractExamFromImage(
+  image: Buffer,
+  mimeType: string,
+): Promise<ParsedExam> {
+  if (image.length === 0) throw new Error("File gambar kosong.");
+  if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+    throw new Error("Format gambar yang didukung adalah JPG, PNG, dan WEBP.");
+  }
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured.");
+  const ai = new GoogleGenAI({ apiKey });
+  return ensureQuestionsDetected(
+    await generateWithFallback(
+      ai,
+      {
+        kind: "inline",
+        mimeType,
+        data: image.toString("base64"),
+        prompt: "Ekstrak seluruh soal dari gambar ini sesuai instruksi dan skema.",
+      },
+      Date.now() + totalExtractionBudgetMs,
+      apiKey,
+    ),
+  );
+}
+
 export async function getExamPdfPageCount(pdf: Buffer): Promise<number> {
   const document = await loadPdf(pdf);
   return document.getPageCount();
@@ -218,7 +282,17 @@ async function extractExamChunk(
   deadline: number,
   apiKey: string,
 ): Promise<ParsedExam> {
-  return generateWithFallback(ai, pdf, deadline, apiKey);
+  return generateWithFallback(
+    ai,
+    {
+      kind: "inline",
+      mimeType: "application/pdf",
+      data: pdf.toString("base64"),
+      prompt: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema.",
+    },
+    deadline,
+    apiKey,
+  );
 }
 
 interface PdfChunk {
@@ -360,7 +434,7 @@ function addQuestionDefaults(exam: ParsedExam): ParsedExam {
 function ensureQuestionsDetected(exam: ParsedExam): ParsedExam {
   if (exam.pilihan_ganda.length === 0 && exam.essay.length === 0) {
     throw new Error(
-      "Tidak ada teks soal yang terbaca. PDF mungkin berupa hasil scan buram atau tidak memuat soal yang dapat diekstrak.",
+      "Tidak ada teks soal yang terbaca. File mungkin berupa hasil scan buram atau tidak memuat soal yang dapat diekstrak.",
     );
   }
   return exam;
@@ -589,20 +663,19 @@ function getModelReleaseDate(model: Model): string {
 
 async function generateWithFallback(
   ai: GoogleGenAI,
-  pdf: Buffer,
+  input: GeminiInput,
   deadline: number,
   apiKey: string,
 ): Promise<ParsedExam> {
   const primaryModel = process.env.GEMINI_MODEL?.trim();
   const attemptedModels: string[] = [];
-  const encodedPdf = pdf.toString("base64");
   let lastError: unknown = new Error("No Gemini model request completed.");
   let sawModelNotFound = false;
   const attemptModel = async (model: string): Promise<ParsedExam | undefined> => {
     if (Date.now() >= deadline) return undefined;
     attemptedModels.push(model);
     try {
-      return await requestAndParseModel(ai, model, encodedPdf, deadline);
+      return await requestAndParseModel(ai, model, input, deadline);
     } catch (error) {
       lastError = error;
       if (getGeminiStatus(error) === 404) sawModelNotFound = true;
@@ -671,15 +744,15 @@ async function generateWithFallback(
 async function requestAndParseModel(
   ai: GoogleGenAI,
   model: string,
-  encodedPdf: string,
+  input: GeminiInput,
   deadline: number,
 ): Promise<ParsedExam> {
   let result;
   try {
-    result = await generateForModel(ai, model, encodedPdf, deadline, true);
+    result = await generateForModel(ai, model, input, deadline, true);
   } catch (error) {
     if (!isInvalidArgumentError(error)) throw error;
-    result = await generateForModel(ai, model, encodedPdf, deadline, false);
+    result = await generateForModel(ai, model, input, deadline, false);
   }
   return parseExamResponse(result.text ?? "");
 }
@@ -687,27 +760,26 @@ async function requestAndParseModel(
 async function generateForModel(
   ai: GoogleGenAI,
   model: string,
-  encodedPdf: string,
+  input: GeminiInput,
   deadline: number,
   includeResponseSchema: boolean,
 ) {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new Error("Waktu ekstraksi PDF telah habis.");
+  if (remaining <= 0) throw new Error("Waktu ekstraksi dokumen telah habis.");
   const timeout = Math.min(requestTimeoutMs, remaining);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);
   try {
+    const contents =
+      input.kind === "inline"
+        ? [
+            { inlineData: { mimeType: input.mimeType, data: input.data } },
+            { text: input.prompt },
+          ]
+        : [{ text: `${input.prompt}\n\nIsi dokumen:\n${input.text}` }];
     return await ai.models.generateContent({
       model,
-      contents: [
-        {
-          inlineData: {
-            mimeType: "application/pdf",
-            data: encodedPdf,
-          },
-        },
-        { text: "Ekstrak seluruh soal dari PDF ini sesuai instruksi dan skema." },
-      ],
+      contents,
       config: {
         systemInstruction: extractionInstructions,
         responseMimeType: "application/json",
@@ -867,9 +939,13 @@ function isParsedExam(value: unknown): value is ParsedExam {
     });
   const isQuestionType = (value: unknown) =>
     value === undefined ||
-    ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "essay"].includes(
-      String(value),
-    );
+    [
+      "pilihan_ganda",
+      "pilihan_ganda_kompleks",
+      "benar_salah",
+      "isian_singkat",
+      "essay",
+    ].includes(String(value));
   const isQuestion = (value: unknown, multipleChoice: boolean) => {
     if (!value || typeof value !== "object") return false;
     const question = value as Record<string, unknown>;

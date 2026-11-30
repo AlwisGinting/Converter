@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { cropQuestionImages } from "@/lib/image-cropper";
-import { extractExamFromPdf, getExamPdfPageCount } from "@/lib/gemini-parser";
+import { getExamPdfPageCount } from "@/lib/gemini-parser";
+import {
+  extractExamFromInput,
+  isPdfInput,
+  isSupportedExamInput,
+} from "@/lib/extractor";
 import type {
   EssayQuestion,
   MultipleChoiceQuestion,
@@ -29,21 +34,27 @@ export async function POST(request: Request): Promise<Response> {
   const values = uploadedFiles.length > 0 ? uploadedFiles : legacyFile ? [legacyFile] : [];
   const files = values.filter((value): value is File => value instanceof File);
   if (values.length === 0 || values.length !== files.length) {
-    return NextResponse.json({ error: "Pilih setidaknya satu file PDF." }, { status: 400 });
+    return NextResponse.json({ error: "Pilih setidaknya satu file soal." }, { status: 400 });
   }
   const invalidFile = files.find(
-    (file) =>
-      file.size === 0 ||
-      (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")),
+    (file) => file.size === 0 || !isSupportedExamInput(file.name),
   );
   if (invalidFile) {
+    const empty = invalidFile.size === 0;
     return NextResponse.json(
       {
-        error: invalidFile.size === 0
+        error: empty
           ? `File "${invalidFile.name}" kosong.`
-          : `File "${invalidFile.name}" bukan PDF.`,
+          : `Format "${invalidFile.name}" tidak didukung. Gunakan PDF, DOCX, DOC, TXT, JPG, PNG, atau WEBP.`,
       },
-      { status: invalidFile.size === 0 ? 400 : 415 },
+      { status: empty ? 400 : 415 },
+    );
+  }
+  const oversizedFile = files.find((file) => file.size > 20 * 1024 * 1024);
+  if (oversizedFile) {
+    return NextResponse.json(
+      { error: `File "${oversizedFile.name}" melebihi batas ukuran 20 MB.` },
+      { status: 413 },
     );
   }
 
@@ -61,13 +72,13 @@ export async function POST(request: Request): Promise<Response> {
   const outputMode = requestedMode === "merged" ? "merged" : "separate";
   const titleValue = formData.get("title");
   const title = typeof titleValue === "string" ? titleValue.trim() : "";
-  const pdfBuffers = await Promise.all(
+  const inputBuffers = await Promise.all(
     files.map(async (file) => Buffer.from(await file.arrayBuffer())),
   );
-
   try {
     await Promise.all(
-      pdfBuffers.map(async (buffer, index) => {
+      inputBuffers.map(async (buffer, index) => {
+        if (!isPdfInput(files[index].name)) return;
         const pageCount = await getExamPdfPageCount(buffer);
         if (pageCount > 24) {
           throw new Error(
@@ -91,8 +102,8 @@ export async function POST(request: Request): Promise<Response> {
   if (outputMode === "merged") {
     try {
       const exams = await Promise.all(
-        pdfBuffers.map(async (buffer) =>
-          cropExamImages(buffer, await extractExamFromPdf(buffer)),
+        inputBuffers.map(async (buffer, index) =>
+          extractAndCropExam(buffer, files[index]),
         ),
       );
       const exam = mergeParsedExams(exams, title);
@@ -107,7 +118,7 @@ export async function POST(request: Request): Promise<Response> {
       });
     } catch (error) {
       return NextResponse.json(
-        { error: error instanceof Error ? error.message : "Pratinjau PDF gagal." },
+        { error: error instanceof Error ? error.message : "Pratinjau file gagal." },
         { status: 422 },
       );
     }
@@ -116,9 +127,8 @@ export async function POST(request: Request): Promise<Response> {
   const results = await Promise.all(
     files.map(async (file, index): Promise<PreviewDocumentResult> => {
       try {
-        const exam = await extractExamFromPdf(pdfBuffers[index]);
-        const croppedExam = await cropExamImages(pdfBuffers[index], exam);
-        const sourceTitle = file.name.replace(/\.pdf$/i, "").trim();
+        const croppedExam = await extractAndCropExam(inputBuffers[index], file);
+        const sourceTitle = file.name.replace(/\.[^.]+$/, "").trim();
         return {
           sourceFilename: file.name,
           exam: toPreviewExam({
@@ -153,6 +163,14 @@ async function cropExamImages(pdfBuffer: Buffer, exam: ParsedExam): Promise<Pars
     pilihan_ganda: questions.slice(0, multipleChoiceCount) as MultipleChoiceQuestion[],
     essay: questions.slice(multipleChoiceCount) as EssayQuestion[],
   };
+}
+
+async function extractAndCropExam(
+  buffer: Buffer,
+  file: File,
+): Promise<ParsedExam> {
+  const exam = await extractExamFromInput(buffer, file.name);
+  return isPdfInput(file.name) ? cropExamImages(buffer, exam) : exam;
 }
 
 function toPreviewExam(exam: ParsedExam): PreviewParsedExam {
