@@ -110,9 +110,18 @@ export async function buildExamDocx(
   if (additionalContent) {
     outputZip.file(
       "word/document.xml",
-      insertBeforeFinalSectionProperties(
+      disableDifferentFirstPageHeaderFooter(
+        insertBeforeFinalSectionProperties(
+          ensureDrawingNamespaces(renderedDocument.asText()),
+          additionalContent,
+        ),
+      ),
+    );
+  } else {
+    outputZip.file(
+      "word/document.xml",
+      disableDifferentFirstPageHeaderFooter(
         ensureDrawingNamespaces(renderedDocument.asText()),
-        additionalContent,
       ),
     );
   }
@@ -209,6 +218,7 @@ interface ParagraphOptions {
   hanging?: number;
   align?: "left" | "both";
   keepNext?: boolean;
+  tabPosition?: number;
 }
 
 type ExamQuestion = ParsedExam["pilihan_ganda"][number] | ParsedExam["essay"][number];
@@ -255,13 +265,14 @@ function buildMultipleChoiceXml(
       result.push(
         paragraph(
           styledRuns(
-            `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(label)}. </w:t></w:r>`,
+              `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(label)}.</w:t><w:tab/></w:r>`,
           ) + formulaRuns(value),
           {
             before: 0,
             after: index === choices.length - 1 ? 160 : 40,
             left: 720,
             hanging: 360,
+              tabPosition: 720,
             align: "left",
           },
         ),
@@ -692,6 +703,39 @@ function insertBeforeFinalSectionProperties(xml: string, content: string): strin
   return `${xml.slice(0, bodyClose)}${content}${xml.slice(bodyClose)}`;
 }
 
+function disableDifferentFirstPageHeaderFooter(xml: string): string {
+  return xml.replace(
+    /<w:sectPr\b[^>]*(?:\/>|>[\s\S]*?<\/w:sectPr>)/g,
+    (sectionProperties) => {
+      let updated = sectionProperties
+        .replace(/<w:titlePg\b[^>]*\/>/g, "")
+        .replace(/<w:titlePg\b[^>]*>[\s\S]*?<\/w:titlePg>/g, "");
+
+      for (const referenceName of ["headerReference", "footerReference"]) {
+        const references =
+          updated.match(new RegExp(`<w:${referenceName}\\b[^>]*/?>`, "g")) ?? [];
+        const hasDefault = references.some((reference) =>
+          /\bw:type\s*=\s*["']default["']/.test(reference),
+        );
+        const firstReference = references.find((reference) =>
+          /\bw:type\s*=\s*["']first["']/.test(reference),
+        );
+        if (!hasDefault && firstReference) {
+          const defaultReference = firstReference.replace(
+            /\bw:type\s*=\s*["']first["']/,
+            'w:type="default"',
+          );
+          updated = updated.replace(
+            firstReference,
+            `${firstReference}${defaultReference}`,
+          );
+        }
+      }
+      return updated;
+    },
+  );
+}
+
 function noteParagraph(note: string): string {
   const runs = styledRuns(
     `<w:r><w:rPr><w:i/><w:color w:val="595959"/></w:rPr><w:t xml:space="preserve">[Catatan gambar: ${escapeXml(note)}]</w:t></w:r>`,
@@ -711,5 +755,8 @@ function paragraph(runs: string, options: ParagraphOptions = {}): string {
       : "";
   const alignment = options.align ? `<w:jc w:val="${options.align}"/>` : "";
   const keepNext = options.keepNext ? "<w:keepNext/>" : "";
-  return `<w:p><w:pPr><w:pStyle w:val="BodyText"/>${keepNext}${spacing}${indent}${alignment}</w:pPr>${runs}</w:p>`;
+  const tabs = options.tabPosition
+    ? `<w:tabs><w:tab w:val="left" w:pos="${options.tabPosition}"/></w:tabs>`
+    : "";
+  return `<w:p><w:pPr><w:pStyle w:val="BodyText"/>${keepNext}${spacing}${indent}${tabs}${alignment}</w:pPr>${runs}</w:p>`;
 }

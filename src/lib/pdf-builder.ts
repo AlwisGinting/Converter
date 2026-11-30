@@ -108,12 +108,7 @@ export async function buildExamPdf(
       ];
       for (const [label, value] of options) {
         if (value.trim()) {
-          writer.writeHangingParagraph(`${label}. `, value, {
-            size: 10,
-            indent: 12,
-            after: 2,
-            lineHeight: 12,
-          });
+          writer.writeOptionParagraph(label, value);
         }
       }
     }
@@ -227,37 +222,70 @@ class ExamPdfWriter {
     this.pageNumber += 1;
     this.columnIndex = 0;
     const headerWidth = this.pageSize[0] - this.margin * 2;
-    let titleSize = 14;
-    const safeTitle = safePdfText(this.title, this.bold);
-    while (
-      titleSize > 9 &&
-      this.bold.widthOfTextAtSize(safeTitle, titleSize) > headerWidth
-    ) {
-      titleSize -= 1;
-    }
     const top = this.pageSize[1] - this.margin;
-    this.page.drawText(safeTitle, {
+    const boxHeight = 66;
+    const boxY = top - boxHeight;
+    const darkTeal = rgb(0.08, 0.28, 0.31);
+    const accent = rgb(0.1, 0.48, 0.48);
+    this.page.drawRectangle({
       x: this.margin,
-      y: top - titleSize,
+      y: boxY,
+      width: headerWidth,
+      height: boxHeight,
+      borderColor: darkTeal,
+      borderWidth: 1.1,
+    });
+    this.page.drawRectangle({
+      x: this.margin + 3,
+      y: boxY + 3,
+      width: headerWidth - 6,
+      height: boxHeight - 6,
+      borderColor: accent,
+      borderWidth: 0.45,
+    });
+    const badgeText = "PAKET SOAL";
+    const badgeSize = 7.5;
+    const badgeWidth = this.bold.widthOfTextAtSize(badgeText, badgeSize) + 12;
+    this.page.drawRectangle({
+      x: this.margin + 10,
+      y: boxY + boxHeight - 22,
+      width: badgeWidth,
+      height: 13,
+      color: darkTeal,
+    });
+    this.page.drawText(badgeText, {
+      x: this.margin + 16,
+      y: boxY + boxHeight - 18.5,
+      size: badgeSize,
+      font: this.bold,
+      color: rgb(1, 1, 1),
+    });
+
+    const safeTitle = safePdfText(this.title, this.bold);
+    const titleAreaWidth = headerWidth * 0.59;
+    const titleSize = fitTextSize(this.bold, safeTitle, 13, 9, titleAreaWidth);
+    this.page.drawText(safeTitle, {
+      x: this.margin + 10,
+      y: boxY + 17,
       size: titleSize,
       font: this.bold,
-      color: rgb(0.08, 0.19, 0.22),
+      color: darkTeal,
     });
     const safeSubject = safePdfText(this.subject, this.regular);
+    const subjectAreaWidth = headerWidth * 0.31;
+    const subjectSize = fitTextSize(this.regular, safeSubject, 10, 7, subjectAreaWidth);
     this.page.drawText(safeSubject, {
-      x: this.margin,
-      y: top - titleSize - 17,
-      size: 10,
+      x:
+        this.margin +
+        headerWidth -
+        10 -
+        this.regular.widthOfTextAtSize(safeSubject, subjectSize),
+      y: boxY + 18,
+      size: subjectSize,
       font: this.regular,
       color: rgb(0.3, 0.36, 0.38),
     });
-    this.page.drawLine({
-      start: { x: this.margin, y: top - titleSize - 25 },
-      end: { x: this.pageSize[0] - this.margin, y: top - titleSize - 25 },
-      thickness: 0.8,
-      color: rgb(0.1, 0.48, 0.48),
-    });
-    this.contentTop = top - titleSize - 39;
+    this.contentTop = boxY - 14;
     this.y = this.contentTop;
     this.page.drawText(String(this.pageNumber), {
       x: this.pageSize[0] - this.margin,
@@ -344,6 +372,43 @@ class ExamPdfWriter {
     this.y -= options.after ?? 0;
   }
 
+  writeOptionParagraph(label: string, text: string): void {
+    const size = 10;
+    const lineHeight = 12;
+    const safeText = safePdfText(text, this.regular);
+    const labelText = `${safePdfText(label, this.bold)}.`;
+    const labelOffset = 18;
+    const textOffset = 36;
+    const lines = wrapText(
+      safeText,
+      this.regular,
+      size,
+      this.columnWidth - textOffset,
+    );
+    for (const [index, line] of lines.entries()) {
+      this.ensureSpace(lineHeight);
+      const startX = this.columnX();
+      if (index === 0) {
+        this.page.drawText(labelText, {
+          x: startX + labelOffset,
+          y: this.y - size,
+          size,
+          font: this.bold,
+          color: rgb(0.12, 0.14, 0.15),
+        });
+      }
+      this.page.drawText(line, {
+        x: startX + textOffset,
+        y: this.y - size,
+        size,
+        font: this.regular,
+        color: rgb(0.12, 0.14, 0.15),
+      });
+      this.y -= lineHeight;
+    }
+    this.y -= 2;
+  }
+
   async writeImage(buffer: Buffer): Promise<void> {
     const image = await this.document.embedPng(buffer);
     const maxWidth = this.columnWidth;
@@ -427,6 +492,20 @@ class ExamPdfWriter {
   private columnX(): number {
     return this.margin + this.columnIndex * (this.columnWidth + this.columnGap);
   }
+}
+
+function fitTextSize(
+  font: PDFFont,
+  text: string,
+  preferred: number,
+  minimum: number,
+  maxWidth: number,
+): number {
+  let size = preferred;
+  while (size > minimum && font.widthOfTextAtSize(text, size) > maxWidth) {
+    size -= 0.5;
+  }
+  return size;
 }
 
 function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
