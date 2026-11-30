@@ -95,30 +95,17 @@ export async function buildExamPdf(
   title: string,
   options: PdfOptions,
 ): Promise<Buffer> {
-  const templatePdfBuffer = await loadTemplatePdf(options);
-  const templatePdf = templatePdfBuffer
-    ? await PDFDocument.load(templatePdfBuffer)
-    : undefined;
-  if (templatePdf && templatePdf.getPageCount() === 0) {
-    throw new Error("The selected PDF template does not contain any pages.");
-  }
-
   const document = await PDFDocument.create();
   document.setTitle(title);
   const regular = await document.embedFont(StandardFonts.TimesRoman);
   const bold = await document.embedFont(StandardFonts.TimesRomanBold);
   const italic = await document.embedFont(StandardFonts.TimesRomanItalic);
-  const templateAssets = templatePdf
-    ? createEmptyTemplateAssets()
-    : await loadTemplateAssets(document, options);
-  const templatePageSize = templatePdf?.getPage(0).getSize();
+  const templateAssets = await loadTemplateAssets(document, options);
   const writer = new ExamPdfWriter(document, title, exam.mata_pelajaran, options, {
     regular,
     bold,
     italic,
-  }, templateAssets, Boolean(templatePdf), templatePageSize
-    ? [templatePageSize.width, templatePageSize.height]
-    : undefined);
+  }, templateAssets);
 
   writer.addPage();
   writer.writeTemplateTitleBlock();
@@ -244,10 +231,7 @@ export async function buildExamPdf(
     }
   }
 
-  const contentBuffer = Buffer.from(await document.save());
-  return templatePdf
-    ? applyTemplatePdfBackground(contentBuffer, templatePdf)
-    : contentBuffer;
+  return Buffer.from(await document.save());
 }
 
 class ExamPdfWriter {
@@ -273,11 +257,9 @@ class ExamPdfWriter {
     options: PdfOptions,
     fonts: { regular: PDFFont; bold: PDFFont; italic: PDFFont },
     private readonly templateAssets: TemplatePdfAssets,
-    private readonly hasPdfTemplate: boolean,
-    templatePageSize?: [number, number],
   ) {
-    this.pageSize = templatePageSize ??
-      (options.paperSize === "A4" ? [595.28, 841.89] : [612, 936]);
+    this.pageSize =
+      options.paperSize === "A4" ? [595.28, 841.89] : [612, 936];
     this.columnCount = options.columns === "2" ? 2 : 1;
     this.columnWidth =
       (this.pageSize[0] -
@@ -293,16 +275,12 @@ class ExamPdfWriter {
     this.page = this.document.addPage(this.pageSize);
     this.pageNumber += 1;
     this.columnIndex = 0;
-    if (this.hasPdfTemplate) {
-      this.contentTop =
-        this.pageSize[1] - (this.pageNumber === 1 ? 148 : 92);
-    } else {
-      this.drawTemplateHeader();
-      this.drawTemplatePageFrame();
-      this.contentTop = this.getFrameTopY() - 20;
-    }
+    this.drawTemplateHeader();
+    this.drawTemplatePageFrame();
+    this.contentTop =
+      this.pageSize[1] - (this.pageNumber === 1 ? 150 : 95);
     this.y = this.contentTop;
-    if (!this.hasPdfTemplate) this.drawTemplateFooter();
+    this.drawTemplateFooter();
   }
 
   private drawTemplateHeader(): void {
@@ -423,42 +401,6 @@ class ExamPdfWriter {
   }
 
   writeTemplateTitleBlock(): void {
-    if (this.hasPdfTemplate) {
-      const titleBoxX = this.pageSize[0] * 0.34;
-      const titleBoxWidth = this.pageSize[0] * 0.45;
-      // The source PDF leaves a small "ko" placeholder in the title box.
-      this.page.drawRectangle({
-        x: this.pageSize[0] * 0.51,
-        y: this.pageSize[1] - 106,
-        width: this.pageSize[0] * 0.045,
-        height: 20,
-        color: rgb(1, 1, 1),
-      });
-      this.drawCenteredText(
-        safePdfText(this.title, this.bold),
-        titleBoxX,
-        this.pageSize[1] - 102,
-        titleBoxWidth,
-        this.bold,
-        13,
-        12,
-        rgb(0, 0, 0),
-      );
-      this.drawCenteredText(
-        safePdfText(this.subject, this.regular),
-        titleBoxX,
-        this.pageSize[1] - 114,
-        titleBoxWidth,
-        this.regular,
-        8,
-        8,
-        rgb(0, 0, 0),
-      );
-      this.y = this.pageSize[1] - 148;
-      this.contentTop = this.y;
-      return;
-    }
-
     const x = this.margin;
     const width = this.pageSize[0] - this.margin * 2;
     const height = 36;
@@ -502,9 +444,8 @@ class ExamPdfWriter {
       11,
       rgb(0, 0, 0),
     );
-    const safeTitle = safePdfText(this.title, this.bold);
     this.drawCenteredText(
-      safeTitle,
+      this.title.replace(/\s+/g, " ").trim(),
       titleX + 5,
       bottom + 18,
       titleWidth - 10,
@@ -539,7 +480,8 @@ class ExamPdfWriter {
       thickness: 1.8,
       color: boxBorder,
     });
-    this.y = kopBottomY - 22;
+    this.y = this.pageSize[1] - 150;
+    this.contentTop = this.y;
   }
 
   private drawStarBadge(x: number, y: number, width: number, height: number): void {
@@ -596,10 +538,11 @@ class ExamPdfWriter {
     minimumSize: number,
     color: ReturnType<typeof rgb>,
   ): void {
-    const safeText = safePdfText(text, font);
+    const safeText = safePdfText(text, font).replace(/\s+/g, " ").trim();
     const size = fitTextSize(font, safeText, preferredSize, minimumSize, width);
-    const textWidth = font.widthOfTextAtSize(safeText, size);
-    this.page.drawText(safeText, {
+    const fittedText = fitTextToWidth(font, safeText, size, width);
+    const textWidth = font.widthOfTextAtSize(fittedText, size);
+    this.page.drawText(fittedText, {
       x: x + Math.max(0, (width - textWidth) / 2),
       y,
       size,
@@ -915,55 +858,24 @@ function fitTextSize(
   return size;
 }
 
-async function loadTemplatePdf(options: PdfOptions): Promise<Buffer | undefined> {
-  const templateNames = [
-    `template_${options.columns}col_${options.paperSize.toLowerCase()}.pdf`,
-    "template_1col_a4.pdf",
-  ];
-  for (const templateName of [...new Set(templateNames)]) {
-    try {
-      return await fs.readFile(path.join(process.cwd(), "templates", templateName));
-    } catch (error) {
-      if (isFileNotFound(error)) continue;
-      throw error;
-    }
+function fitTextToWidth(
+  font: PDFFont,
+  text: string,
+  size: number,
+  maxWidth: number,
+): string {
+  if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
+  const suffix = "...";
+  const characters = Array.from(text);
+  while (
+    characters.length > 0 &&
+    font.widthOfTextAtSize(`${characters.join("")}${suffix}`, size) > maxWidth
+  ) {
+    characters.pop();
   }
-  return undefined;
-}
-
-function isFileNotFound(error: unknown): boolean {
-  return (
-    error !== null &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "ENOENT"
-  );
-}
-
-async function applyTemplatePdfBackground(
-  contentBuffer: Buffer,
-  templatePdf: PDFDocument,
-): Promise<Buffer> {
-  const contentPdf = await PDFDocument.load(contentBuffer);
-  const contentPages = contentPdf.getPages();
-  const outputPdf = await PDFDocument.create();
-  const backgrounds = await outputPdf.copyPages(
-    templatePdf,
-    contentPages.map(() => 0),
-  );
-  const overlays = await outputPdf.embedPages(contentPages);
-
-  backgrounds.forEach((background, index) => {
-    const page = outputPdf.addPage(background);
-    page.drawPage(overlays[index], {
-      x: 0,
-      y: 0,
-      width: page.getWidth(),
-      height: page.getHeight(),
-    });
-  });
-
-  return Buffer.from(await outputPdf.save());
+  const fitted = characters.join("").trimEnd();
+  const result = fitted ? `${fitted}${suffix}` : suffix;
+  return font.widthOfTextAtSize(result, size) <= maxWidth ? result : "";
 }
 
 function createEmptyTemplateAssets(): TemplatePdfAssets {

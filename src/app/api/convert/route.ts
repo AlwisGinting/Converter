@@ -130,11 +130,9 @@ export async function POST(request: Request): Promise<Response> {
       : requestedDirectToggle === "true";
   const outputOptions: DriveOutputOptions = {
     exportDocx: formData.get("exportDocx") === "true",
-    exportGoogleDocs: formData.get("exportGoogleDocs") === "true",
     exportPdf: formData.get("exportPdf") === "true",
   };
-  const hasDriveOutput =
-    outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf;
+  const hasDriveOutput = outputOptions.exportDocx || outputOptions.exportPdf;
   if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
     return NextResponse.json(
       { error: "Pilih setidaknya satu format keluaran." },
@@ -375,8 +373,7 @@ async function buildAndSaveExam({
   const fileBaseName = safeBaseName || "NusaDoc Exam";
   const warnings: string[] = [];
   let links: DriveOutputLinks = { docxUrl: null, gdocsUrl: null, pdfUrl: null };
-  const hasDriveOutput =
-    outputOptions.exportDocx || outputOptions.exportGoogleDocs || outputOptions.exportPdf;
+  const hasDriveOutput = outputOptions.exportDocx || outputOptions.exportPdf;
   const shouldSaveDriveOutputs = saveToGoogleDrive && hasDriveOutput;
   let docxBase64: ConversionDocumentResult["docxBase64"];
   let pdfBase64: ConversionDocumentResult["pdfBase64"] = downloadDirect

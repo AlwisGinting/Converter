@@ -8,7 +8,6 @@ import type {
 
 const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const GOOGLE_DOCS_MIME = "application/vnd.google-apps.document";
 const PDF_MIME = "application/pdf";
 
 export interface DriveUploadResult {
@@ -121,11 +120,7 @@ async function uploadExamOutputsToDrive(
   options: DriveOutputOptions,
   pdfBuffer?: Buffer,
 ): Promise<DriveUploadResult> {
-  if (
-    !options.exportDocx &&
-    !options.exportGoogleDocs &&
-    !options.exportPdf
-  ) {
+  if (!options.exportDocx && !options.exportPdf) {
     throw new Error("Select at least one output format.");
   }
   if (options.exportPdf && !pdfBuffer) {
@@ -155,20 +150,6 @@ async function uploadExamOutputsToDrive(
         ),
       )
     : Promise.resolve({ file: null, error: null });
-  const googleDocsUpload = options.exportGoogleDocs
-    ? captureUpload(
-        createDriveFile(
-          drive,
-          {
-            name: fileBaseName,
-            mimeType: GOOGLE_DOCS_MIME,
-            ...(parents ? { parents } : {}),
-          },
-          docxBuffer,
-          DOCX_MIME,
-        ),
-      )
-    : Promise.resolve({ file: null, error: null });
   const pdfUpload =
     options.exportPdf && pdfBuffer
       ? captureUpload(
@@ -185,17 +166,15 @@ async function uploadExamOutputsToDrive(
         )
       : Promise.resolve({ file: null, error: null });
 
-  const [docxResult, googleDocsResult, pdfResult] = await Promise.all([
+  const [docxResult, pdfResult] = await Promise.all([
     docxUpload,
-    googleDocsUpload,
     pdfUpload,
   ]);
-  const failedUpload = [docxResult, googleDocsResult, pdfResult].find(
+  const failedUpload = [docxResult, pdfResult].find(
     (result) => result.error !== null,
   );
   if (failedUpload) throw failedUpload.error;
   if (docxResult.file) links.docxUrl = getWebViewLink(docxResult.file);
-  if (googleDocsResult.file) links.gdocsUrl = getWebViewLink(googleDocsResult.file);
   if (pdfResult.file) links.pdfUrl = getWebViewLink(pdfResult.file);
   return { links };
 }
@@ -320,7 +299,7 @@ function sanitizeDriveFileName(fileName: string): string {
 function getUserFriendlyDriveError(error: unknown): string {
   const details = collectDriveErrorText(error).join(" ");
   if (/storagequotaexceeded|storage quota|quota exceeded/i.test(details)) {
-    return "Kuota Google Drive telah habis. DOCX tetap tersedia untuk diunduh langsung.";
+    return "Kuota Google Drive telah habis. File Word (.docx) tetap tersedia untuk diunduh langsung.";
   }
   if (/\binvalid_grant\b/i.test(details)) {
     return "Autentikasi Google Drive gagal. Periksa refresh token OAuth2 atau kredensial Service Account.";
@@ -334,7 +313,7 @@ function getUserFriendlyDriveError(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   return message
     ? `Google Drive gagal menyimpan file: ${message}`
-    : "Google Drive gagal menyimpan file. DOCX tetap tersedia untuk diunduh langsung.";
+    : "Google Drive gagal menyimpan file. File Word (.docx) tetap tersedia untuk diunduh langsung.";
 }
 
 function collectDriveErrorText(error: unknown): string[] {

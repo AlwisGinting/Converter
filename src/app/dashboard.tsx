@@ -77,7 +77,6 @@ export default function Dashboard({
   const [saveToGoogleDrive, setSaveToGoogleDrive] = useState(true);
   const [downloadDirect, setDownloadDirect] = useState(true);
   const [exportDocx, setExportDocx] = useState(true);
-  const [exportGoogleDocs, setExportGoogleDocs] = useState(false);
   const [exportPdf, setExportPdf] = useState(true);
   const [status, setStatus] = useState<"idle" | "converting" | "success" | "error">("idle");
   const [activeStep, setActiveStep] = useState(-1);
@@ -347,7 +346,7 @@ export default function Dashboard({
       setErrorMessage("Pilih setidaknya satu file soal terlebih dahulu.");
       return;
     }
-    const hasDriveOutput = exportDocx || exportGoogleDocs || exportPdf;
+    const hasDriveOutput = exportDocx || exportPdf;
     if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
       setErrorMessage("Pilih setidaknya satu format keluaran.");
       return;
@@ -368,7 +367,6 @@ export default function Dashboard({
     formData.append("saveToGoogleDrive", String(saveToGoogleDrive));
     formData.append("downloadDirect", String(downloadDirect));
     formData.append("exportDocx", String(exportDocx));
-    formData.append("exportGoogleDocs", String(exportGoogleDocs));
     formData.append("exportPdf", String(exportPdf));
 
     try {
@@ -472,7 +470,7 @@ export default function Dashboard({
   const savePreviewResult = async (index: number) => {
     const preview = previewResults[index];
     if (!preview?.exam) return;
-    const hasDriveOutput = exportDocx || exportGoogleDocs || exportPdf;
+    const hasDriveOutput = exportDocx || exportPdf;
     if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
       setPreviewError("Pilih setidaknya satu format keluaran.");
       return;
@@ -490,7 +488,6 @@ export default function Dashboard({
           paperSize,
           outputFormats: {
             docx: exportDocx,
-            googleDocs: exportGoogleDocs,
             pdf: exportPdf,
           },
           saveToGoogleDrive,
@@ -534,7 +531,7 @@ export default function Dashboard({
 
   const isBusy = status === "converting" || isPreviewing || renderingIndex !== null;
   const shouldUploadToDrive =
-    saveToGoogleDrive && (exportDocx || exportGoogleDocs || exportPdf);
+    saveToGoogleDrive && (exportDocx || exportPdf);
 
   return (
     <main className="min-h-screen bg-canvas text-ink">
@@ -808,7 +805,7 @@ export default function Dashboard({
                     <span>
                       <span className="block text-sm font-semibold">Simpan ke Google Drive</span>
                       <span className="mt-1 block text-xs leading-5 text-muted">
-                        Simpan salinan di Drive dan buat Google Docs bila dipilih.
+                        Simpan file Word dan PDF asli di Drive sesuai pilihan format.
                       </span>
                     </span>
                   </label>
@@ -829,20 +826,13 @@ export default function Dashboard({
               {saveToGoogleDrive && (
                 <fieldset className="mt-6">
                   <legend className="mb-3 text-sm font-semibold">Format Google Drive</legend>
-                  <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <OutputCheckbox
                       checked={exportDocx}
                       onChange={setExportDocx}
                       title="Word (.docx)"
                       detail="Microsoft Word / WPS"
                       icon={<FileText size={18} />}
-                    />
-                    <OutputCheckbox
-                      checked={exportGoogleDocs}
-                      onChange={setExportGoogleDocs}
-                      title="Google Docs"
-                      detail="Dokumen online"
-                      icon={<FileCheck2 size={18} />}
                     />
                     <OutputCheckbox
                       checked={exportPdf}
@@ -2198,9 +2188,6 @@ function ResultCard({ result }: { result: ConversionDocumentResult }) {
             </p>
           )}
           <div className="space-y-2">
-            {result.links.gdocsUrl && (
-              <ResultLink href={result.links.gdocsUrl} label="Buka Google Docs" />
-            )}
             {result.docxBase64 ? (
               <a
                 href={`data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${result.docxBase64}`}

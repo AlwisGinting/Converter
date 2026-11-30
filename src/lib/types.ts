@@ -110,7 +110,6 @@ export interface ConversionHistory {
 
 export interface DriveOutputOptions {
   exportDocx: boolean;
-  exportGoogleDocs: boolean;
   exportPdf: boolean;
 }
 

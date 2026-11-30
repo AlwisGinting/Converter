@@ -30,7 +30,6 @@ interface RenderRequest {
   paperSize: "A4" | "F4";
   outputFormats: {
     docx: boolean;
-    googleDocs: boolean;
     pdf: boolean;
   };
   saveToGoogleDrive?: boolean;
@@ -66,7 +65,6 @@ export async function POST(request: Request): Promise<Response> {
     value.downloadDirect ?? value.storageDestination !== "google_drive";
   const hasDriveOutput =
     value.outputFormats.docx ||
-    value.outputFormats.googleDocs ||
     value.outputFormats.pdf;
   if (!downloadDirect && (!saveToGoogleDrive || !hasDriveOutput)) {
     return NextResponse.json(
@@ -95,7 +93,6 @@ export async function POST(request: Request): Promise<Response> {
         .slice(0, 120) || "NusaDoc Exam";
     const outputOptions: DriveOutputOptions = {
       exportDocx: value.outputFormats.docx,
-      exportGoogleDocs: value.outputFormats.googleDocs,
       exportPdf: value.outputFormats.pdf,
     };
     const shouldSaveDriveOutputs = saveToGoogleDrive && hasDriveOutput;
@@ -168,7 +165,7 @@ export async function POST(request: Request): Promise<Response> {
     return NextResponse.json({ result });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Dokumen DOCX gagal dibuat." },
+      { error: error instanceof Error ? error.message : "Dokumen Word gagal dibuat." },
       { status: 500 },
     );
   }
@@ -189,7 +186,6 @@ function isRenderRequest(value: unknown): value is RenderRequest {
     (value.downloadDirect === undefined ||
       typeof value.downloadDirect === "boolean") &&
     typeof formats.docx === "boolean" &&
-    typeof formats.googleDocs === "boolean" &&
     typeof formats.pdf === "boolean" &&
     (value.title === undefined || typeof value.title === "string") &&
     (value.sourceFilename === undefined || typeof value.sourceFilename === "string") &&
