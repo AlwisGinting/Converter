@@ -44,7 +44,7 @@ import type {
 import { createClient } from "@/lib/supabase/client";
 
 type StepMessage = { type: "progress"; step: number; label: string };
-type HistoryDownloadFormat = "docx" | "doc" | "pdf";
+type HistoryDownloadFormat = "docx" | "pdf";
 type PendingAccount = { id: string; email: string; created_at: string };
 type ApprovalAction = "approve" | "reject";
 type StreamMessage =
@@ -287,7 +287,7 @@ export default function Dashboard({
         const encodedFilename = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition)?.[1];
         const filename = encodedFilename
           ? decodeURIComponent(encodedFilename)
-          : `${item.document_title}.${format === "doc" ? "rtf" : format}`;
+          : `${item.document_title}.${format}`;
         const downloadUrl = URL.createObjectURL(await response.blob());
         const anchor = document.createElement("a");
         anchor.href = downloadUrl;
@@ -792,7 +792,7 @@ export default function Dashboard({
                       className="mt-1 accent-teal"
                     />
                     <span>
-                      <span className="block text-sm font-semibold">Unduh Langsung (DOCX &amp; PDF)</span>
+                      <span className="block text-sm font-semibold">Unduh Langsung (Word &amp; PDF)</span>
                       <span className="mt-1 block text-xs leading-5 text-muted">
                         Buat file siap unduh di browser.
                       </span>
@@ -833,8 +833,8 @@ export default function Dashboard({
                     <OutputCheckbox
                       checked={exportDocx}
                       onChange={setExportDocx}
-                      title="Word"
-                      detail=".docx"
+                      title="Word (.docx)"
+                      detail="Microsoft Word / WPS"
                       icon={<FileText size={18} />}
                     />
                     <OutputCheckbox
@@ -1115,11 +1115,9 @@ export default function Dashboard({
                       downloadingFormat={
                         downloadingHistoryKey === `${item.id}:docx`
                           ? "docx"
-                          : downloadingHistoryKey === `${item.id}:doc`
-                            ? "doc"
-                            : downloadingHistoryKey === `${item.id}:pdf`
-                              ? "pdf"
-                              : null
+                          : downloadingHistoryKey === `${item.id}:pdf`
+                            ? "pdf"
+                            : null
                       }
                       isDownloadDisabled={
                         downloadingHistoryKey !== null || deletingHistoryId !== null
@@ -2209,11 +2207,11 @@ function ResultCard({ result }: { result: ConversionDocumentResult }) {
                 download={result.docxFilename ?? `${result.title}.docx`}
                 className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/[0.03] px-3 py-2.5 text-sm font-semibold text-teal transition hover:bg-teal/10"
               >
-                Unduh DOCX
+                Unduh Word
                 <ArrowDownToLine size={15} />
               </a>
             ) : result.links.docxUrl ? (
-              <ResultLink href={result.links.docxUrl} label="Unduh DOCX" />
+              <ResultLink href={result.links.docxUrl} label="Unduh Word" />
             ) : null}
             {result.pdfBase64 ? (
               <a
@@ -2272,13 +2270,8 @@ function HistoryItem({
   }[] = [
     {
       format: "docx",
-      label: "Unduh DOCX",
-      available: Boolean(item.docx_url || item.gdocs_url),
-    },
-    {
-      format: "doc",
-      label: "Unduh DOC/RTF",
-      available: Boolean(item.docx_url || item.gdocs_url),
+      label: "Unduh Word",
+      available: Boolean(item.docx_url),
     },
     {
       format: "pdf",

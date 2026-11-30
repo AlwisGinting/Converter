@@ -1,8 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
-  convertDriveDocxToRtf,
   downloadDriveFile,
-  exportGoogleDocFile,
   getDriveAuthMode,
   getDriveFileIdFromUrl,
   getDriveFileStatuses,
@@ -13,9 +11,8 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const PDF_MIME = "application/pdf";
-const RTF_MIME = "application/rtf";
 
-type DownloadFormat = "docx" | "doc" | "pdf";
+type DownloadFormat = "docx" | "pdf";
 
 export const runtime = "nodejs";
 
@@ -32,7 +29,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const { data: history, error } = await getSupabaseAdmin()
       .from("conversion_histories")
-      .select("document_title,docx_url,gdocs_url,pdf_url")
+      .select("document_title,docx_url,pdf_url")
       .eq("id", historyId)
       .maybeSingle();
     if (error) throw new Error(`Riwayat tidak dapat dimuat: ${error.message}`);
@@ -43,42 +40,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const docxId = history.docx_url
       ? getDriveFileIdFromUrl(history.docx_url)
       : undefined;
-    const googleDocsId = history.gdocs_url
-      ? getDriveFileIdFromUrl(history.gdocs_url)
-      : undefined;
     const pdfId = history.pdf_url
       ? getDriveFileIdFromUrl(history.pdf_url)
       : undefined;
 
     let fileId: string | undefined;
-    let contentType: string;
-    let extension: string;
+    const contentType = format === "docx" ? DOCX_MIME : PDF_MIME;
+    const extension = format;
     let getFile: (() => Promise<Buffer>) | undefined;
     if (format === "docx") {
-      contentType = DOCX_MIME;
-      extension = "docx";
       if (docxId) {
         fileId = docxId;
         getFile = () => downloadDriveFile(docxId);
-      } else if (googleDocsId) {
-        fileId = googleDocsId;
-        getFile = () => exportGoogleDocFile(googleDocsId, DOCX_MIME);
       }
-    } else if (format === "pdf") {
-      fileId = pdfId;
-      contentType = PDF_MIME;
-      extension = "pdf";
-      if (pdfId) getFile = () => downloadDriveFile(pdfId);
     } else {
-      contentType = RTF_MIME;
-      extension = "rtf";
-      if (googleDocsId) {
-        fileId = googleDocsId;
-        getFile = () => exportGoogleDocFile(googleDocsId, RTF_MIME);
-      } else if (docxId) {
-        fileId = docxId;
-        getFile = () => convertDriveDocxToRtf(docxId);
-      }
+      fileId = pdfId;
+      if (pdfId) getFile = () => downloadDriveFile(pdfId);
     }
 
     if (!fileId || !getFile) {
@@ -136,7 +113,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 function isDownloadFormat(format: string | null): format is DownloadFormat {
-  return format === "docx" || format === "doc" || format === "pdf";
+  return format === "docx" || format === "pdf";
 }
 
 function sanitizeFilename(title: string): string {
