@@ -312,17 +312,23 @@ class ExamPdfWriter {
     const left = this.margin;
     const logoBoxWidth = 215;
     const logoBoxHeight = 46;
-    const logoBoxY = topY - logoBoxHeight;
     const rightWidth = 255;
     const rightHeight = 38;
     const rightX = this.pageSize[0] - this.margin - rightWidth;
     const rightY = topY - 42;
+    const logoBoxY = topY - logoBoxHeight;
+    const useEvenHeader =
+      this.templateAssets.evenAndOddHeaders && this.pageNumber % 2 === 0;
+    const logoX = useEvenHeader
+      ? this.pageSize[0] - this.margin - logoBoxWidth
+      : left;
+    const textX = useEvenHeader ? left : rightX;
     const paleBlue = rgb(0.8627, 0.902, 0.9686);
     const gray = rgb(0.4196, 0.4471, 0.502);
     const shadow = rgb(0.898, 0.906, 0.922);
     drawRoundedRectangle(
       this.page,
-      left + 3,
+      logoX + 3,
       logoBoxY - 3,
       logoBoxWidth,
       logoBoxHeight,
@@ -333,7 +339,7 @@ class ExamPdfWriter {
     );
     drawRoundedRectangle(
       this.page,
-      left,
+      logoX,
       logoBoxY,
       logoBoxWidth,
       logoBoxHeight,
@@ -344,7 +350,7 @@ class ExamPdfWriter {
     );
     drawRoundedRectangle(
       this.page,
-      rightX,
+      textX,
       rightY,
       rightWidth,
       rightHeight,
@@ -354,8 +360,6 @@ class ExamPdfWriter {
       rgb(1, 1, 1),
     );
 
-    const useEvenHeader =
-      this.templateAssets.evenAndOddHeaders && this.pageNumber % 2 === 0;
     const logo = useEvenHeader
       ? this.templateAssets.evenLogo ?? this.templateAssets.logo
       : this.templateAssets.logo;
@@ -366,31 +370,24 @@ class ExamPdfWriter {
       const width = logo.width * scale;
       const height = logo.height * scale;
       this.page.drawImage(logo, {
-        x: left + (logoBoxWidth - width) / 2,
+        x: logoX + (logoBoxWidth - width) / 2,
         y: logoBoxY + (logoBoxHeight - height) / 2,
         width,
         height,
       });
     }
 
-    this.drawCenteredText(
+    this.drawCenteredTwoLineTextBox(
       "SOAL PEMANTAPAN BIMBEL FOKUS",
-      rightX,
-      rightY + 22,
-      rightWidth,
-      this.bold,
-      9.5,
-      8,
-      gray,
-    );
-    this.drawCenteredText(
       "SMA PLUS / UNGGUL",
-      rightX,
-      rightY + 7,
+      textX,
+      rightY,
       rightWidth,
+      rightHeight,
       this.bold,
       9.5,
       8,
+      2,
       gray,
     );
   }
@@ -468,21 +465,13 @@ class ExamPdfWriter {
       11,
       rgb(0, 0, 0),
     );
-    this.drawSingleLineTitle(
+    this.drawTitleBoxText(
       this.title.replace(/\s+/g, " ").trim(),
+      this.subject,
       titleX + 5,
-      bottom + 18,
+      bottom,
       titleWidth - 10,
-    );
-    this.drawCenteredText(
-      safePdfText(this.subject, this.regular),
-      titleX + 5,
-      bottom + 5,
-      titleWidth - 10,
-      this.regular,
-      8,
-      6,
-      rgb(0.3, 0.33, 0.36),
+      height,
     );
 
     const kopBottomY = bottom;
@@ -504,25 +493,143 @@ class ExamPdfWriter {
     this.contentTop = this.y;
   }
 
-  private drawSingleLineTitle(
+  private drawTitleBoxText(
+    title: string,
+    subject: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): void {
+    const safeTitle = safePdfText(title, this.bold).replace(/\s+/g, " ").trim();
+    const safeSubject = safePdfText(subject, this.regular)
+      .replace(/\s+/g, " ")
+      .trim();
+    let titleSize = fitTextSize(this.bold, safeTitle, 12, 8.5, width);
+    const titleWidth = this.bold.widthOfTextAtSize(safeTitle, titleSize);
+    if (titleWidth > width) {
+      titleSize *= width / titleWidth;
+    }
+
+    if (!safeSubject) {
+      const metrics = getFontMetrics(this.bold, titleSize);
+      const baseline =
+        y + (height - metrics.height) / 2 + metrics.descender;
+      this.drawCenteredTextAtBaseline(
+        safeTitle,
+        x,
+        baseline,
+        width,
+        this.bold,
+        titleSize,
+        rgb(0, 0, 0),
+      );
+      return;
+    }
+
+    const subjectSize = fitTextSize(this.regular, safeSubject, 8, 6, width);
+    const titleMetrics = getFontMetrics(this.bold, titleSize);
+    const subjectMetrics = getFontMetrics(this.regular, subjectSize);
+    const lineGap = 2;
+    const baselineGap = titleMetrics.descender + lineGap + subjectMetrics.ascender;
+    const contentHeight =
+      titleMetrics.ascender + baselineGap + subjectMetrics.descender;
+    const subjectBaseline =
+      y + (height - contentHeight) / 2 + subjectMetrics.descender;
+    const titleBaseline = subjectBaseline + baselineGap;
+
+    this.drawCenteredTextAtBaseline(
+      safeTitle,
+      x,
+      titleBaseline,
+      width,
+      this.bold,
+      titleSize,
+      rgb(0, 0, 0),
+    );
+    this.drawCenteredTextAtBaseline(
+      fitTextToWidth(this.regular, safeSubject, subjectSize, width),
+      x,
+      subjectBaseline,
+      width,
+      this.regular,
+      subjectSize,
+      rgb(0.3, 0.33, 0.36),
+    );
+  }
+
+  private drawCenteredTwoLineTextBox(
+    topText: string,
+    bottomText: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    font: PDFFont,
+    preferredSize: number,
+    minimumSize: number,
+    lineGap: number,
+    color: ReturnType<typeof rgb>,
+  ): void {
+    const safeTopText = safePdfText(topText, font).replace(/\s+/g, " ").trim();
+    const safeBottomText = safePdfText(bottomText, font)
+      .replace(/\s+/g, " ")
+      .trim();
+    const topSize = fitTextSize(font, safeTopText, preferredSize, minimumSize, width);
+    const bottomSize = fitTextSize(
+      font,
+      safeBottomText,
+      preferredSize,
+      minimumSize,
+      width,
+    );
+    const topMetrics = getFontMetrics(font, topSize);
+    const bottomMetrics = getFontMetrics(font, bottomSize);
+    const baselineGap =
+      bottomMetrics.descender + lineGap + topMetrics.ascender;
+    const contentHeight =
+      topMetrics.ascender + baselineGap + bottomMetrics.descender;
+    const bottomBaseline =
+      y + (height - contentHeight) / 2 + bottomMetrics.descender;
+
+    this.drawCenteredText(
+      safeTopText,
+      x,
+      bottomBaseline + baselineGap,
+      width,
+      font,
+      topSize,
+      topSize,
+      color,
+    );
+    this.drawCenteredText(
+      safeBottomText,
+      x,
+      bottomBaseline,
+      width,
+      font,
+      bottomSize,
+      bottomSize,
+      color,
+    );
+  }
+
+  private drawCenteredTextAtBaseline(
     text: string,
     x: number,
     y: number,
     width: number,
+    font: PDFFont,
+    size: number,
+    color: ReturnType<typeof rgb>,
   ): void {
-    const safeText = safePdfText(text, this.bold).replace(/\s+/g, " ").trim();
-    let size = fitTextSize(this.bold, safeText, 12, 8.5, width);
-    const measuredWidth = this.bold.widthOfTextAtSize(safeText, size);
-    if (measuredWidth > width) {
-      size *= width / measuredWidth;
-    }
-    const textWidth = this.bold.widthOfTextAtSize(safeText, size);
-    this.page.drawText(safeText, {
-      x: x + (width - textWidth) / 2,
+    const textWidth = font.widthOfTextAtSize(text, size);
+    this.page.drawText(text, {
+      x: x + Math.max(0, (width - textWidth) / 2),
       y,
       size,
-      font: this.bold,
-      color: rgb(0, 0, 0),
+      font,
+      color,
     });
   }
 
@@ -544,24 +651,17 @@ class ExamPdfWriter {
       borderWidth: 1.4,
       color: rgb(1, 1, 1),
     });
-    this.drawCenteredText(
+    this.drawCenteredTwoLineTextBox(
       "SMA",
+      "PLUS/UNGGUL",
       x + 8,
-      y + 20,
+      y + 5,
       width - 16,
+      height - 10,
       this.bold,
       7.5,
       6,
-      rgb(0, 0, 0),
-    );
-    this.drawCenteredText(
-      "PLUS/UNGGUL",
-      x + 8,
-      y + 10,
-      width - 16,
-      this.bold,
-      7.5,
-      5.5,
+      1.5,
       rgb(0, 0, 0),
     );
   }
@@ -898,6 +998,19 @@ function fitTextSize(
     size -= 0.5;
   }
   return size;
+}
+
+function getFontMetrics(
+  font: PDFFont,
+  size: number,
+): { ascender: number; descender: number; height: number } {
+  const ascender = font.heightAtSize(size, { descender: false });
+  const height = font.heightAtSize(size);
+  return {
+    ascender,
+    descender: Math.max(0, height - ascender),
+    height,
+  };
 }
 
 function fitTextToWidth(
