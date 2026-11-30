@@ -4,15 +4,16 @@ import type { ParsedExam } from "@/lib/types";
 
 const extractionInstructions = `
 Anda adalah mesin ekstraksi dokumen ujian. Keluarkan hanya compact JSON sesuai skema, tanpa Markdown atau whitespace berlebihan.
-Proses hanya isi halaman yang diberikan dan pertahankan nomor soal asli; jangan mulai ulang penomoran untuk setiap batch.
+Proses hanya isi halaman yang diberikan dan pertahankan urutan serta nomor soal asli persis seperti tercetak; jangan mengurutkan berdasarkan topik atau posisi bacaan, jangan menukar isi antar-nomor, dan jangan mulai ulang penomoran untuk setiap batch.
 1. Abaikan dan buang total seluruh header/kop surat berulang di bagian atas setiap halaman (termasuk nama lembaga, label seperti "PAKET 2", dan teks sejenis), footer berulang di bagian bawah halaman, nomor halaman, serta watermark.
 2. Abaikan dan buang teks watermark diagonal atau berulang di tengah halaman, terutama URL promosi seperti "www.ruangparabintang.com" atau URL serupa; jangan pernah menganggap teks semacam itu sebagai isi soal.
-3. Ekstrak seluruh wacana/bacaan pengantar dan semua isi tabel data secara utuh ke field passage pada soal pertama yang merujuknya. Untuk tabel angka (termasuk tabel data ekonomi seperti konsumsi barang), salin semua baris dan nilai ke dalam baris teks rapi dengan label dan nama kolom tetap jelas; contohnya: "Beras: P0=10.000, Q0=5, Pn=12.000". Jangan memecah atau membuang baris, label, nilai, satuan, maupun judul kolom. Soal berikutnya yang merujuk bacaan yang sama tidak perlu mengulang passage.
+3. Ekstrak seluruh wacana/bacaan pengantar dan semua isi tabel data secara utuh ke field passage pada soal pertama yang merujuknya, tepat sebelum nomor soal tersebut. Pertahankan keterkaitan bacaan dan nomor soal; jika sumber memuat bacaan genetika/kromosom sebelum soal 8 atau bacaan Indeks Harga/IHK sebelum soal 14, jangan pindahkan bacaan itu ke soal lain. Untuk tabel angka (termasuk tabel data ekonomi seperti konsumsi barang), salin semua baris dan nilai ke dalam baris teks rapi dengan label dan nama kolom tetap jelas; contohnya: "Beras: P0=10.000, Q0=5, Pn=12.000". Jangan memecah atau membuang baris, label, nilai, satuan, maupun judul kolom. Soal berikutnya yang merujuk bacaan yang sama tidak perlu mengulang passage.
 4. Perbaiki teks yang terpotong baris atau salah spasi akibat layout kolom ganda atau pemformatan dokumen. Koreksi typo OCR bahasa Indonesia atau simbol kimia umum jika konteksnya jelas, misalnya "meruopakan" menjadi "merupakan", "gugas" menjadi "gugus", "gulatamt" menjadi "glutamat", "planick" menjadi "Planck", "Mansuia" menjadi "Manusia", "Za" menjadi "Zn", dan "jumla" menjadi "jumlah"; benahi juga kapitalisasi kata di tengah kalimat seperti "Ketika" menjadi "ketika". Jangan mengubah angka, simbol, singkatan, maupun istilah yang belum pasti.
 5. Jangan keluarkan sintaks LaTeX mentah, tanda dolar, atau kata-kata yang mengeja format seperti "subscript" atau "superscript". Tulis rumus sebagai teks Unicode bersih yang siap cetak di Word: gunakan ×, ÷, ±, ≈, ≠, ≤, ≥, √, π, α, β, γ, Δ, θ, λ, μ, ρ, Σ, Ω, ° serta superscript/subscript Unicode seperti ², ³, ⁻¹, ₀, ₁, ₂, ₃, ₄, ₖ. Ubah notasi verbal seperti "E subscript k" menjadi simbol langsung "Eₖ"; gunakan karakter Unicode yang sesuai tanpa kata "subscript"/"superscript". Contoh: H₂O, CO₂, 10⁻³ m/s², x² + 2x - 3 = 0, dan pecahan sebagai (a + b) / c. Hindari $...$, \\frac, \\sqrt, \\times, \\alpha, ^{2}, dan _{2}.
 6. Isi gambar_bbox HANYA jika soal benar-benar memiliki grafik, diagram, peta, atau ilustrasi visual yang perlu disisipkan. Jangan isi bbox untuk teks biasa, tabel teks, simbol, atau rumus. Jika ada objek visual, gunakan kotak ternormalisasi skala 0–1000: {page, ymin, xmin, ymax, xmax}. page adalah nomor halaman 1-based di dalam PDF yang dilampirkan pada permintaan ini. Batas kotak harus mengurung objek visual saja, bukan seluruh halaman. Tetap isi catatan_gambar dengan deskripsi singkat sebagai fallback jika gambar tidak dapat dipotong.
 7. Isi tipe_soal dengan salah satu "pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah", "isian_singkat", atau "essay" sesuai bentuk soal. Masukkan soal isian singkat dan uraian ke array essay dengan tipe_soal yang sesuai. Untuk tabel Benar/Salah, ekstrak setiap pernyataan ke pernyataan_bs sebagai {teks, kunci?}; isi kunci hanya jika jawaban memang tercetak pada kunci jawaban sumber.
 8. Jika terdapat kunci jawaban atau pembahasan di bagian akhir PDF, ekstrak ke kunci_jawaban pada level root sebagai array {nomor, jawaban, pembahasan?}. Jangan menebak jawaban yang tidak tersedia.
+9. Jangan pernah mengubah Pilihan Ganda menjadi Essay hanya karena satu atau beberapa opsinya terpotong, tidak terbaca, atau tidak tersedia. Tetap masukkan ke pilihan_ganda sesuai nomor aslinya dan isi opsi yang tidak terbaca dengan string kosong; jangan mengarang pilihan pengganti. Soal hanya masuk essay jika bentuknya memang uraian atau isian pada dokumen sumber.
 Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 `;
 
@@ -415,18 +416,44 @@ function longerText(first: string, second: string): string {
 }
 
 function addQuestionDefaults(exam: ParsedExam): ParsedExam {
+  const pilihanGanda = exam.pilihan_ganda.map((question) => ({
+    ...question,
+    passage: question.passage ?? "",
+    options: question.options ?? [],
+  }));
+  const essay: ParsedExam["essay"] = [];
+
+  for (const question of exam.essay) {
+    const options = question.options ?? [];
+    const isMisclassifiedMultipleChoice =
+      ["pilihan_ganda", "pilihan_ganda_kompleks", "benar_salah"].includes(
+        question.tipe_soal ?? "",
+      ) || options.length > 0;
+
+    if (isMisclassifiedMultipleChoice) {
+      pilihanGanda.push({
+        ...question,
+        passage: question.passage ?? "",
+        options,
+        opsi_a: options[0] ?? "",
+        opsi_b: options[1] ?? "",
+        opsi_c: options[2] ?? "",
+        opsi_d: options[3] ?? "",
+        ...(options[4] ? { opsi_e: options[4] } : {}),
+      });
+    } else {
+      essay.push({
+        ...question,
+        passage: question.passage ?? "",
+        options,
+      });
+    }
+  }
+
   return {
     ...exam,
-    pilihan_ganda: exam.pilihan_ganda.map((question) => ({
-      ...question,
-      passage: question.passage ?? "",
-      options: question.options ?? [],
-    })),
-    essay: exam.essay.map((question) => ({
-      ...question,
-      passage: question.passage ?? "",
-      options: question.options ?? [],
-    })),
+    pilihan_ganda: pilihanGanda.sort((first, second) => first.nomor - second.nomor),
+    essay: essay.sort((first, second) => first.nomor - second.nomor),
     kunci_jawaban: exam.kunci_jawaban ?? [],
   };
 }

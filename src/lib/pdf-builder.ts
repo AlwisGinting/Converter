@@ -1190,6 +1190,13 @@ function splitLongWord(word: string, font: PDFFont, size: number, maxWidth: numb
 
 function safePdfText(text: string, font: PDFFont): string {
   const cleaned = text
+    .replace(/\$+([\s\S]*?)\$+/g, (_match, formula: string) =>
+      formula
+        .replace(/\\+times(?![A-Za-z])/g, "×")
+        .replace(/\s*([=+])\s*/g, " $1 ")
+        .trim(),
+    )
+    .replace(/(^|[\s([{])-\s*(?=www\.ruangparabintang\.com\b)/gi, "$1")
     .replace(/\\+times(?![A-Za-z])/g, "×")
     .replace(/\$+/g, "")
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
