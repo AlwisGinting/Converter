@@ -242,41 +242,55 @@ class ExamPdfWriter {
     this.columnIndex = 0;
     this.drawTemplateHeader();
     this.drawTemplatePageFrame();
-    this.contentTop = this.pageSize[1] - 68;
+    this.contentTop = this.getFrameTopY() - 20;
     this.y = this.contentTop;
     this.drawTemplateFooter();
   }
 
   private drawTemplateHeader(): void {
-    const headerHeight = 44;
-    const headerY = this.pageSize[1] - 56;
-    const left = 30;
-    const logoBoxWidth = 190;
-    const gap = 12;
-    const rightX = left + logoBoxWidth + gap;
-    const rightWidth = this.pageSize[0] - rightX - 30;
+    const topY = this.pageSize[1] - 28;
+    const left = this.margin;
+    const logoBoxWidth = 215;
+    const logoBoxHeight = 46;
+    const logoBoxY = topY - logoBoxHeight;
+    const rightWidth = 255;
+    const rightHeight = 38;
+    const rightX = this.pageSize[0] - this.margin - rightWidth;
+    const rightY = topY - 42;
     const paleBlue = rgb(0.8627, 0.902, 0.9686);
     const gray = rgb(0.4196, 0.4471, 0.502);
+    const shadow = rgb(0.898, 0.906, 0.922);
+    drawRoundedRectangle(
+      this.page,
+      left + 3,
+      logoBoxY - 3,
+      logoBoxWidth,
+      logoBoxHeight,
+      8,
+      shadow,
+      0,
+      shadow,
+    );
     drawRoundedRectangle(
       this.page,
       left,
-      headerY,
+      logoBoxY,
       logoBoxWidth,
-      headerHeight,
+      logoBoxHeight,
       8,
-      gray,
-      0.8,
       paleBlue,
+      2.5,
+      rgb(1, 1, 1),
     );
     drawRoundedRectangle(
       this.page,
       rightX,
-      headerY,
+      rightY,
       rightWidth,
-      headerHeight,
+      rightHeight,
       7,
       gray,
-      0.9,
+      1.8,
       rgb(1, 1, 1),
     );
 
@@ -286,14 +300,14 @@ class ExamPdfWriter {
       ? this.templateAssets.evenLogo ?? this.templateAssets.logo
       : this.templateAssets.logo;
     if (logo) {
-      const maxWidth = logoBoxWidth - 24;
-      const maxHeight = headerHeight - 12;
+      const maxWidth = logoBoxWidth - 8;
+      const maxHeight = logoBoxHeight - 8;
       const scale = Math.min(maxWidth / logo.width, maxHeight / logo.height);
       const width = logo.width * scale;
       const height = logo.height * scale;
       this.page.drawImage(logo, {
         x: left + (logoBoxWidth - width) / 2,
-        y: headerY + (headerHeight - height) / 2,
+        y: logoBoxY + (logoBoxHeight - height) / 2,
         width,
         height,
       });
@@ -302,30 +316,42 @@ class ExamPdfWriter {
     this.drawCenteredText(
       "SOAL PEMANTAPAN BIMBEL FOKUS",
       rightX,
-      headerY + 25,
+      rightY + 22,
       rightWidth,
       this.bold,
-      10,
-      7,
-      rgb(0.16, 0.19, 0.23),
+      9.5,
+      8,
+      gray,
     );
     this.drawCenteredText(
       "SMA PLUS / UNGGUL",
       rightX,
-      headerY + 9,
+      rightY + 7,
       rightWidth,
       this.bold,
-      8.5,
-      6.5,
-      rgb(0.16, 0.19, 0.23),
+      9.5,
+      8,
+      gray,
     );
   }
 
   private drawTemplatePageFrame(): void {
     const x = 18;
-    const y = 112;
+    const y = 92;
     const width = this.pageSize[0] - x * 2;
-    const height = this.pageSize[1] - 170;
+    const height = this.getFrameTopY() - y;
+    const shadow = rgb(0.898, 0.906, 0.922);
+    drawRoundedRectangle(
+      this.page,
+      x + 3,
+      y - 3,
+      width,
+      height,
+      14,
+      shadow,
+      0,
+      shadow,
+    );
     drawRoundedRectangle(
       this.page,
       x,
@@ -341,105 +367,129 @@ class ExamPdfWriter {
   writeTemplateTitleBlock(): void {
     const x = this.margin;
     const width = this.pageSize[0] - this.margin * 2;
-    const height = 40;
-    this.ensureSpace(height + 30);
-    const top = this.y;
-    const bottom = top - height;
-    const gap = 7;
-    const packageWidth = 82;
-    const schoolWidth = 116;
-    const titleWidth = width - packageWidth - schoolWidth - gap * 2;
-    const boxes = [
-      { x, width: packageWidth, text: "PAKET 2", fontSize: 10 },
-      { x: x + packageWidth + gap, width: titleWidth, text: "", fontSize: 12 },
-      {
-        x: x + packageWidth + gap + titleWidth + gap,
-        width: schoolWidth,
-        text: "SMA PLUS/UNGGUL",
-        fontSize: 8,
-      },
-    ];
-    for (const box of boxes) {
-      this.page.drawRectangle({
-        x: box.x,
-        y: bottom,
-        width: box.width,
-        height,
-        borderColor: rgb(0, 0, 0),
-        borderWidth: 1.2,
-      });
-    }
+    const height = 36;
+    const topY = this.getFrameTopY() - 12;
+    const kopTopY = topY;
+    const bottom = kopTopY - height;
+    const contentWidth = this.pageSize[0] - this.margin * 2;
+    const packageWidth = 105;
+    const titleWidth = contentWidth - 220;
+    const schoolWidth = 95;
+    const boxGap = 10;
+    const titleX = x + packageWidth + boxGap;
+    const schoolX = titleX + titleWidth + boxGap;
+    const badgeY = bottom;
+    const boxBorder = rgb(0, 0, 0);
+
+    this.page.drawRectangle({
+      x,
+      y: bottom,
+      width: packageWidth,
+      height,
+      borderColor: boxBorder,
+      borderWidth: 1.8,
+    });
+    this.page.drawRectangle({
+      x: titleX,
+      y: bottom,
+      width: titleWidth,
+      height,
+      borderColor: boxBorder,
+      borderWidth: 1.8,
+    });
+    this.drawStarBadge(schoolX, badgeY, schoolWidth, height);
     this.drawCenteredText(
-      boxes[0].text,
-      boxes[0].x,
-      bottom + 15,
-      boxes[0].width,
+      "PAKET 2",
+      x,
+      bottom + 10,
+      packageWidth,
       this.bold,
-      boxes[0].fontSize,
+      14,
+      11,
+      rgb(0, 0, 0),
+    );
+    const safeTitle = safePdfText(this.title, this.bold);
+    this.drawCenteredText(
+      safeTitle,
+      titleX + 5,
+      bottom + 18,
+      titleWidth - 10,
+      this.bold,
+      13,
       7,
       rgb(0, 0, 0),
     );
-    this.drawTitleInBox(boxes[1].x, bottom, boxes[1].width, height);
     this.drawCenteredText(
-      boxes[2].text,
-      boxes[2].x,
-      bottom + 15,
-      boxes[2].width,
+      safePdfText(this.subject, this.regular),
+      titleX + 5,
+      bottom + 5,
+      titleWidth - 10,
+      this.regular,
+      8,
+      6,
+      rgb(0.3, 0.33, 0.36),
+    );
+
+    const kopBottomY = bottom;
+    const firstRuleY = kopBottomY - 5;
+    const secondRuleY = firstRuleY - 3;
+    this.page.drawLine({
+      start: { x, y: firstRuleY },
+      end: { x: x + width, y: firstRuleY },
+      thickness: 1.8,
+      color: boxBorder,
+    });
+    this.page.drawLine({
+      start: { x, y: secondRuleY },
+      end: { x: x + width, y: secondRuleY },
+      thickness: 1.8,
+      color: boxBorder,
+    });
+    this.y = kopBottomY - 22;
+  }
+
+  private drawStarBadge(x: number, y: number, width: number, height: number): void {
+    const points = 16;
+    const centerX = width / 2;
+    const centerY = height / 2;
+    const path = Array.from({ length: points * 2 }, (_, index) => {
+      const angle = -Math.PI / 2 + (index * Math.PI) / points;
+      const radiusScale = index % 2 === 0 ? 1 : 0.82;
+      const pointX = centerX + Math.cos(angle) * (width / 2) * radiusScale;
+      const pointY = centerY + Math.sin(angle) * (height / 2) * radiusScale;
+      return `${index === 0 ? "M" : "L"} ${pointX.toFixed(2)} ${pointY.toFixed(2)}`;
+    }).join(" ");
+    this.page.drawSvgPath(`${path} Z`, {
+      x,
+      y,
+      borderColor: rgb(0, 0, 0),
+      borderWidth: 1.4,
+      color: rgb(1, 1, 1),
+    });
+    this.drawCenteredText(
+      "SMA",
+      x + 8,
+      y + 20,
+      width - 16,
       this.bold,
-      boxes[2].fontSize,
+      7.5,
       6,
       rgb(0, 0, 0),
     );
-
-    const lineY = bottom - 7;
-    this.page.drawLine({
-      start: { x, y: lineY },
-      end: { x: x + width, y: lineY },
-      thickness: 1.25,
-      color: rgb(0, 0, 0),
-    });
-    this.page.drawLine({
-      start: { x, y: lineY - 3 },
-      end: { x: x + width, y: lineY - 3 },
-      thickness: 0.65,
-      color: rgb(0, 0, 0),
-    });
-    this.y = lineY - 25;
+    this.drawCenteredText(
+      "PLUS/UNGGUL",
+      x + 8,
+      y + 10,
+      width - 16,
+      this.bold,
+      7.5,
+      5.5,
+      rgb(0, 0, 0),
+    );
   }
 
-  private drawTitleInBox(x: number, y: number, width: number, height: number): void {
-    const title = safePdfText(this.title, this.bold);
-    let size = fitTextSize(this.bold, title, 13, 6, width - 14);
-    let lines = wrapText(title, this.bold, size, width - 14);
-    while (lines.length * (size + 1) > height - 20 && size > 4.5) {
-      size -= 0.5;
-      lines = wrapText(title, this.bold, size, width - 14);
-    }
-    const lineHeight = size + 1;
-    const firstBaseline = y + height - 6 - size;
-    lines.forEach((line, index) => {
-      this.drawCenteredText(
-        line,
-        x + 5,
-        firstBaseline - index * lineHeight,
-        width - 10,
-        this.bold,
-        size,
-        5.5,
-        rgb(0, 0, 0),
-      );
-    });
-    const subject = safePdfText(this.subject, this.regular);
-    this.drawCenteredText(
-      subject,
-      x + 5,
-      y + 4,
-      width - 10,
-      this.regular,
-      6.5,
-      5,
-      rgb(0.3, 0.33, 0.36),
-    );
+  private getFrameTopY(): number {
+    return this.pageSize[1] - 28 - 54;
   }
 
   private drawCenteredText(
@@ -480,23 +530,23 @@ class ExamPdfWriter {
     const leftSize = fitTextSize(this.regular, leftSafe, 7.3, 5.5, leftWidth);
     this.page.drawText(leftSafe, {
       x: left,
-      y: 93,
+      y: 76,
       size: leftSize,
       font: this.regular,
       color: rgb(0.2, 0.23, 0.26),
     });
     this.page.drawText(rightText, {
       x: this.pageSize[0] - left - rightWidth,
-      y: 93,
+      y: 76,
       size: 7.3,
       font: this.regular,
       color: rgb(0.2, 0.23, 0.26),
     });
 
     const quoteX = left;
-    const quoteY = 57;
+    const quoteY = 43;
     const quoteWidth = contentWidth;
-    const quoteHeight = 24;
+    const quoteHeight = 23;
     drawRoundedRectangle(
       this.page,
       quoteX,
@@ -513,7 +563,7 @@ class ExamPdfWriter {
     this.drawCenteredText(
       quote,
       quoteX + 6,
-      quoteY + 8.5,
+      quoteY + 8,
       quoteWidth - 12,
       this.italic,
       7.2,
@@ -540,7 +590,7 @@ class ExamPdfWriter {
         const imageHeight = icon.height * scale;
         this.page.drawImage(icon, {
           x: groupX + 2,
-          y: 19 + (boxSize - imageHeight) / 2,
+          y: 16 + (boxSize - imageHeight) / 2,
           width: imageWidth,
           height: imageHeight,
         });
@@ -551,7 +601,7 @@ class ExamPdfWriter {
       const size = fitTextSize(this.regular, safeLabel, 6.8, 5, labelWidth);
       this.page.drawText(safeLabel, {
         x: labelX,
-        y: 22,
+        y: 18,
         size,
         font: this.regular,
         color: rgb(0.22, 0.26, 0.3),
