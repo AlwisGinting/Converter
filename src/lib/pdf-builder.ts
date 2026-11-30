@@ -412,6 +412,7 @@ class ExamPdfWriter {
       14,
       rgb(0.8627, 0.902, 0.9686),
       1.3,
+      rgb(1, 1, 1),
     );
   }
 
@@ -640,7 +641,7 @@ class ExamPdfWriter {
     }).join(" ");
     this.page.drawSvgPath(`${path} Z`, {
       x,
-      y,
+      y: y + height,
       borderColor: rgb(0, 0, 0),
       borderWidth: 1.4,
       color: rgb(1, 1, 1),
@@ -1196,7 +1197,7 @@ function drawRoundedRectangle(
     `H ${r} Q 0 ${height} 0 ${height - r} V ${r} Q 0 0 ${r} 0 Z`;
   page.drawSvgPath(path, {
     x,
-    y,
+    y: y + height,
     borderColor,
     borderWidth,
     ...(fillColor ? { color: fillColor } : {}),
