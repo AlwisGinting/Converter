@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   PDFDocument,
   StandardFonts,
+  degrees,
   rgb,
   type PDFFont,
   type PDFImage,
@@ -275,12 +276,35 @@ class ExamPdfWriter {
     this.page = this.document.addPage(this.pageSize);
     this.pageNumber += 1;
     this.columnIndex = 0;
+    this.drawWatermark();
     this.drawTemplateHeader();
     this.drawTemplatePageFrame();
     this.contentTop =
       this.pageSize[1] - (this.pageNumber === 1 ? 150 : 95);
     this.y = this.contentTop;
     this.drawTemplateFooter();
+  }
+
+  private drawWatermark(): void {
+    const text = "www.ruangparabintang.com";
+    const size = 28;
+    const width = this.bold.widthOfTextAtSize(text, size);
+    const angle = (35 * Math.PI) / 180;
+    const height = size;
+    const rotatedCenterX =
+      (width * Math.cos(angle) - height * Math.sin(angle)) / 2;
+    const rotatedCenterY =
+      (width * Math.sin(angle) + height * Math.cos(angle)) / 2;
+
+    this.page.drawText(text, {
+      x: this.pageSize[0] / 2 - rotatedCenterX,
+      y: this.pageSize[1] / 2 - rotatedCenterY,
+      size,
+      font: this.bold,
+      color: rgb(0.75, 0.76, 0.78),
+      opacity: 0.08,
+      rotate: degrees(35),
+    });
   }
 
   private drawTemplateHeader(): void {
@@ -444,15 +468,11 @@ class ExamPdfWriter {
       11,
       rgb(0, 0, 0),
     );
-    this.drawCenteredText(
+    this.drawSingleLineTitle(
       this.title.replace(/\s+/g, " ").trim(),
       titleX + 5,
       bottom + 18,
       titleWidth - 10,
-      this.bold,
-      13,
-      7,
-      rgb(0, 0, 0),
     );
     this.drawCenteredText(
       safePdfText(this.subject, this.regular),
@@ -482,6 +502,28 @@ class ExamPdfWriter {
     });
     this.y = this.pageSize[1] - 150;
     this.contentTop = this.y;
+  }
+
+  private drawSingleLineTitle(
+    text: string,
+    x: number,
+    y: number,
+    width: number,
+  ): void {
+    const safeText = safePdfText(text, this.bold).replace(/\s+/g, " ").trim();
+    let size = fitTextSize(this.bold, safeText, 12, 8.5, width);
+    const measuredWidth = this.bold.widthOfTextAtSize(safeText, size);
+    if (measuredWidth > width) {
+      size *= width / measuredWidth;
+    }
+    const textWidth = this.bold.widthOfTextAtSize(safeText, size);
+    this.page.drawText(safeText, {
+      x: x + (width - textWidth) / 2,
+      y,
+      size,
+      font: this.bold,
+      color: rgb(0, 0, 0),
+    });
   }
 
   private drawStarBadge(x: number, y: number, width: number, height: number): void {

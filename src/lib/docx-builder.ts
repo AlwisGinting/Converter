@@ -162,6 +162,7 @@ export async function buildExamDocx(
   }
 
   assertTemplatePartsPreserved(templateZip, outputZip);
+  ensureActiveHeaderWatermarks(outputZip);
   const output = outputZip.generate({
     type: "nodebuffer",
     compression: "DEFLATE",
@@ -739,6 +740,72 @@ function assertTemplatePartsPreserved(source: PizZip, output: PizZip): void {
     if (!generatedRelationships.includes(relationship)) {
       throw new Error("DOCX generation removed a source document relationship.");
     }
+  }
+}
+
+function ensureActiveHeaderWatermarks(zip: PizZip): void {
+  const documentXml = zip.file("word/document.xml")?.asText();
+  const relationshipsXml = zip.file("word/_rels/document.xml.rels")?.asText();
+  if (!documentXml || !relationshipsXml) {
+    throw new Error("DOCX template is missing document header references.");
+  }
+
+  const relationshipTargets = new Map<string, string>();
+  for (const relationship of relationshipsXml.match(/<Relationship\b[^>]*\/>/g) ?? []) {
+    const id = relationship.match(/\bId="([^"]+)"/)?.[1];
+    const target = relationship.match(/\bTarget="([^"]+)"/)?.[1];
+    if (id && target && /^(?:.*\/)?header[^/]*\.xml$/i.test(target)) {
+      relationshipTargets.set(id, target);
+    }
+  }
+
+  const activeHeaderParts = new Set<string>();
+  for (const section of documentXml.match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g) ?? []) {
+    for (const reference of section.match(/<w:headerReference\b[^>]*\/>/g) ?? []) {
+      const relationshipId = reference.match(/\br:id="([^"]+)"/)?.[1];
+      const target = relationshipId ? relationshipTargets.get(relationshipId) : undefined;
+      if (target) {
+        activeHeaderParts.add(
+          target.startsWith("/")
+            ? target.slice(1)
+            : target.startsWith("word/")
+              ? path.posix.normalize(target)
+              : path.posix.normalize(path.posix.join("word", target)),
+        );
+      }
+    }
+  }
+
+  const watermarkParagraph =
+    '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="1" w:lineRule="exact"/></w:pPr><w:r><w:pict><v:shapetype id="NusaDocWatermarkType" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,0l@8,0m@5,21600l@6,21600e"><v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas><v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/><v:textpath on="t" fitshape="t"/><o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype><v:shape id="NusaDocWatermark" type="#NusaDocWatermarkType" style="position:absolute;margin-left:0;margin-top:0;width:450pt;height:100pt;rotation:315;z-index:-251658240;mso-wrap-edited:f;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" fillcolor="#D9D9D9" stroked="f" o:allowincell="f"><v:fill opacity="0.10"/><v:textpath style="font-family:Calibri;font-size:1pt" string="www.ruangparabintang.com"/><w10:wrap type="none"/><o:lock v:ext="edit" aspectratio="t"/></v:shape></w:pict></w:r></w:p>';
+
+  for (const partName of activeHeaderParts) {
+    const headerFile = zip.file(partName);
+    if (!headerFile) {
+      throw new Error(`DOCX template references missing header part ${partName}.`);
+    }
+    const headerXml = headerFile.asText();
+    if (/www\.ruangparabintang\.com/i.test(headerXml)) continue;
+
+    const rootTag = headerXml.match(/<w:hdr\b[^>]*>/);
+    if (!rootTag) {
+      throw new Error(`DOCX template header ${partName} has no w:hdr root.`);
+    }
+    let updatedHeader = rootTag[0];
+    for (const [prefix, namespace] of [
+      ["v", "urn:schemas-microsoft-com:vml"],
+      ["o", "urn:schemas-microsoft-com:office:office"],
+      ["w10", "urn:schemas-microsoft-com:office:word"],
+    ]) {
+      if (!new RegExp(`\\bxmlns:${prefix}=`).test(updatedHeader)) {
+        updatedHeader = updatedHeader.replace(
+          />$/,
+          ` xmlns:${prefix}="${namespace}">`,
+        );
+      }
+    }
+    updatedHeader += watermarkParagraph;
+    zip.file(partName, headerXml.replace(rootTag[0], updatedHeader));
   }
 }
 
