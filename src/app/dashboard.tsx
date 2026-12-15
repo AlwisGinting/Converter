@@ -21,6 +21,14 @@ import {
   TriangleAlert,
   Trash2,
   X,
+  LayoutDashboard,
+  FileStack,
+  History,
+  ShieldCheck,
+  Settings,
+  Moon,
+  Sun,
+  Blocks,
 } from "lucide-react";
 import {
   FormEvent,
@@ -103,6 +111,9 @@ export default function Dashboard({
   const [authError, setAuthError] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [dark, setDark] = useState(false);
+  useEffect(() => { setDark(document.documentElement.classList.contains("dark")); }, []);
+  const toggleTheme = () => { const next = !dark; setDark(next); document.documentElement.classList.toggle("dark", next); try { localStorage.setItem("converter-theme", next ? "dark" : "light"); } catch {} };
 
   useEffect(() => {
     let active = true;
@@ -577,7 +588,23 @@ export default function Dashboard({
         )}
       </header>
 
-      <div className="mx-auto max-w-7xl px-5 pb-16 pt-9 sm:px-8 sm:pt-12">
+      <nav aria-label="Modul aplikasi" className="mx-auto flex max-w-7xl flex-wrap items-center gap-2 px-5 pt-5 sm:px-8">
+        {[
+          { href: "#dashboard", label: "Dashboard", icon: LayoutDashboard },
+          { href: "#converter", label: "Converter Soal", icon: FileStack },
+          { href: "#riwayat", label: "Riwayat", icon: History },
+          ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
+          { href: "#pengaturan", label: "Pengaturan", icon: Settings },
+        ].map((m) => (
+          <a key={m.href} href={m.href} className="flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+            <m.icon size={15} /> {m.label}
+          </a>
+        ))}
+        <button type="button" onClick={toggleTheme} aria-pressed={dark} className="ml-auto flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+          {dark ? <Sun size={15} /> : <Moon size={15} />} {dark ? "Terang" : "Gelap"}
+        </button>
+      </nav>
+      <div id="dashboard" className="mx-auto max-w-7xl px-5 pb-16 pt-9 sm:px-8 sm:pt-12">
         <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal/15 bg-white px-3 py-1.5 text-xs font-semibold text-teal">
@@ -599,7 +626,7 @@ export default function Dashboard({
         </section>
 
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
-          <form onSubmit={onSubmit} className="space-y-6">
+          <form id="converter" onSubmit={onSubmit} className="space-y-6 scroll-mt-24">
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
               <div className="mb-5 flex items-center justify-between">
                 <div>
@@ -980,7 +1007,7 @@ export default function Dashboard({
             ))}
 
             {isAdmin && (
-              <section className="rounded-3xl border border-amber-200 bg-white p-5 shadow-card sm:p-6">
+              <section id="admin" className="rounded-3xl border border-amber-200 bg-white p-5 shadow-card sm:p-6 scroll-mt-24">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-bold">Inbox Persetujuan Akun</h2>
@@ -1053,7 +1080,7 @@ export default function Dashboard({
               </section>
             )}
 
-            <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
+            <section id="riwayat" className="rounded-3xl scroll-mt-24 border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
               <div className="flex items-start justify-between">
                 <div>
                   <h2 className="text-lg font-bold">Riwayat konversi</h2>
@@ -1128,6 +1155,18 @@ export default function Dashboard({
           />
         )}
       </div>
+        <section id="pengaturan" className="mx-auto mb-16 mt-10 max-w-7xl rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24">
+          <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Modul berikutnya</h2></div>
+          <p className="mt-2 text-sm leading-6 text-muted">Fondasi project besar sudah siap: Converter Soal adalah modul pertama. Fitur baru akan ditambahkan sebagai modul terpisah di navigasi ini tanpa mengganggu converter, riwayat, dan admin yang sudah berjalan. Pengaturan tema terang/gelap ada di tombol tema di atas.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {["Bank Soal", "Generator Dokumen", "Laporan & Analitik"].map((name) => (
+              <div key={name} className="rounded-2xl border border-dashed border-slate-300 p-4">
+                <p className="text-sm font-semibold">{name}</p>
+                <p className="mt-1 text-xs text-muted">Segera hadir — tempat modul sudah disiapkan.</p>
+              </div>
+            ))}
+          </div>
+        </section>
     </main>
   );
 }
