@@ -39,8 +39,20 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     },
   });
 
-  const { data, error } = await supabase.auth.getUser();
-  const user = error ? null : data.user;
+  // Guard against a slow/unreachable Supabase auth endpoint hanging the
+  // middleware until Vercel kills it with MIDDLEWARE_INVOCATION_TIMEOUT.
+  // On timeout/error the user is treated as unauthenticated: public/login
+  // routes already returned above, protected pages go to /login and API
+  // routes get 401, so there is no redirect loop.
+  const AUTH_TIMEOUT_MS = 3000;
+  const authResult = await Promise.race([
+    supabase.auth.getUser().catch(() => null),
+    new Promise<null>((resolve) =>
+      setTimeout(() => resolve(null), AUTH_TIMEOUT_MS),
+    ),
+  ]);
+  const user =
+    authResult && !authResult.error ? authResult.data.user : null;
   if (!user?.email) {
     const response =
       pathname === "/api" || pathname.startsWith("/api/")
