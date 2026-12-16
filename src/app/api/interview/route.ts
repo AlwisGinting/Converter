@@ -11,6 +11,8 @@ export interface InterviewEntry {
   nama: string;
   tanggal: string;
   jam: string;
+  jamMulai: string;
+  jamSelesai: string;
   pewawancara: string;
   ruangan: string;
   status: string;
@@ -27,9 +29,12 @@ function sanitizeEntries(value: unknown): InterviewEntry[] {
   return value.slice(0, 500).map((raw) => {
     const e = (raw ?? {}) as Record<string, unknown>;
     const str = (k: string) => (typeof e[k] === "string" ? (e[k] as string).slice(0, 300) : "");
+    const time = (k: string) => (/^\d{1,2}:\d{2}$/.test(str(k)) ? str(k) : "");
+    const jamMulai = time("jamMulai") || time("jam");
     return {
       id: str("id") || randomBytes(6).toString("hex"),
-      nama: str("nama"), tanggal: str("tanggal"), jam: str("jam"),
+      nama: str("nama"), tanggal: str("tanggal"), jam: jamMulai,
+      jamMulai, jamSelesai: time("jamSelesai"),
       pewawancara: str("pewawancara"), ruangan: str("ruangan"),
       status: str("status") || "Terjadwal",
     };

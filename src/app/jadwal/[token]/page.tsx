@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from "@/lib/supabase";
 import type { InterviewEntry } from "@/app/api/interview/route";
+import { dateLabel, groupByDay, timeRangeLabel } from "@/lib/interview-schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -24,8 +25,9 @@ export default async function JadwalPublikPage({
       entries = (data.entries ?? []) as InterviewEntry[];
     }
   }
-  const sorted = [...entries].sort((a, b) =>
-    `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`));
+  const groups = groupByDay(entries);
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 
   return (
     <main className="min-h-screen bg-canvas px-5 py-10 text-ink sm:px-8">
@@ -42,41 +44,56 @@ export default async function JadwalPublikPage({
           <section className="mt-6 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
             <h1 className="text-2xl font-bold">{title}</h1>
             <p className="mt-1 text-sm text-muted">
-              Halaman ini hanya untuk dilihat. Cari nama kamu untuk melihat tanggal, jam, pewawancara, dan ruangan/link wawancara.
+              Halaman ini hanya untuk dilihat. Cari nama kamu untuk melihat hari, rentang jam, pewawancara, dan ruangan/link wawancara.
             </p>
-            <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-muted">
-                    <th className="py-2 pr-3">Nama siswa</th>
-                    <th className="py-2 pr-3">Tanggal</th>
-                    <th className="py-2 pr-3">Jam</th>
-                    <th className="py-2 pr-3">Pewawancara</th>
-                    <th className="py-2 pr-3">Ruangan / Link</th>
-                    <th className="py-2">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sorted.map((e) => (
-                    <tr key={e.id} className="border-b border-slate-100">
-                      <td className="py-2.5 pr-3 font-semibold">{e.nama}</td>
-                      <td className="py-2.5 pr-3">{e.tanggal}</td>
-                      <td className="py-2.5 pr-3">{e.jam}</td>
-                      <td className="py-2.5 pr-3">{e.pewawancara}</td>
-                      <td className="py-2.5 pr-3">
-                        {/^https?:\/\//.test(e.ruangan) ? (
-                          <a className="font-semibold text-teal underline" href={e.ruangan} target="_blank" rel="noreferrer">Buka link</a>
-                        ) : e.ruangan}
-                      </td>
-                      <td className="py-2.5">{e.status}</td>
-                    </tr>
-                  ))}
-                  {sorted.length === 0 && (
-                    <tr><td colSpan={6} className="py-4 text-muted">Jadwal belum diisi. Silakan cek lagi nanti.</td></tr>
+            {groups.length === 0 && (
+              <p className="mt-5 text-sm text-muted">Jadwal belum diisi. Silakan cek lagi nanti.</p>
+            )}
+            {groups.map((group) => (
+              <div key={group.tanggal} className="mt-6">
+                <h2 className="flex flex-wrap items-center gap-2 text-base font-bold">
+                  {dateLabel(group.tanggal)}
+                  {group.tanggal === todayKey && (
+                    <span className="rounded-full bg-teal px-2 py-0.5 text-[11px] font-bold text-white">Hari ini</span>
                   )}
-                </tbody>
-              </table>
-            </div>
+                  <span className="rounded-full bg-teal/10 px-2 py-0.5 text-[11px] font-bold text-teal">
+                    {group.entries.length} siswa
+                  </span>
+                </h2>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-muted">
+                        <th className="py-2 pr-3">Jam</th>
+                        <th className="py-2 pr-3">Nama siswa</th>
+                        <th className="py-2 pr-3">Pewawancara</th>
+                        <th className="py-2 pr-3">Ruangan / Link</th>
+                        <th className="py-2">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {group.entries.map((e) => (
+                        <tr key={e.id} className="border-b border-slate-100">
+                          <td className="py-2.5 pr-3">
+                            <span className="rounded-full bg-teal/10 px-2 py-0.5 text-xs font-bold text-teal">
+                              {timeRangeLabel(e)}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 font-semibold">{e.nama}</td>
+                          <td className="py-2.5 pr-3">{e.pewawancara}</td>
+                          <td className="py-2.5 pr-3">
+                            {/^https?:\/\//.test(e.ruangan) ? (
+                              <a className="font-semibold text-teal underline" href={e.ruangan} target="_blank" rel="noreferrer">Buka link</a>
+                            ) : e.ruangan}
+                          </td>
+                          <td className="py-2.5">{e.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
           </section>
         )}
       </div>

@@ -2,11 +2,15 @@
 
 import {
   BarChart3, BookOpenCheck, ClipboardList, Database, Download, FilePlus2,
-  CalendarClock, GraduationCap, Layers, Pencil, Plus, Search, Shuffle, Trash2, X,
+  AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, GraduationCap, Layers, Pencil, Plus, Search, Shuffle, Trash2, X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
 import type { ExamTemplateConfig } from "@/lib/template-config";
+import {
+  addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
+  sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
+} from "@/lib/interview-schedule";
 
 export interface BankQuestion {
   id: string;
@@ -96,6 +100,94 @@ function pgPayload(q: BankQuestion, nomor: number, opsi: string[]) {
 
 /* ---------------- Dashboard ringkasan ---------------- */
 
+
+function InterviewCalendar() {
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const [entries, setEntries] = useState<Array<InterviewEntryLike & { boardTitle: string }>>([]);
+  const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
+  const [selected, setSelected] = useState(todayKey);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/interview", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { boards?: Array<{ title: string; entries: InterviewEntryLike[] }> } | null) => {
+        if (!alive || !data?.boards) return;
+        setEntries(data.boards.flatMap((b) => (b.entries ?? []).map((e) => ({ ...e, boardTitle: b.title }))));
+      })
+      .catch(() => { /* kalender opsional */ });
+    return () => { alive = false; };
+  }, []);
+  const byDate = useMemo(() => {
+    const map = new Map<string, typeof entries>();
+    for (const e of sortEntries(entries)) {
+      if (!e.tanggal) continue;
+      const list = map.get(e.tanggal) ?? [];
+      list.push(e);
+      map.set(e.tanggal, list);
+    }
+    return map;
+  }, [entries]);
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const firstDay = new Date(year, month, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7; // Senin = 0
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: Array<string | null> = [
+    ...Array.from({ length: startOffset }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) =>
+      `${year}-${String(month + 1).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`),
+  ];
+  const agenda = byDate.get(selected) ?? [];
+  const move = (delta: number) => setCursor(new Date(year, month + delta, 1));
+  return (
+    <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-bold"><CalendarClock className="text-teal" size={17} /> Kalender Jadwal Wawancara</p>
+        <div className="flex items-center gap-1">
+          <button type="button" aria-label="Bulan sebelumnya" className="rounded-lg p-1.5 text-muted hover:text-teal" onClick={() => move(-1)}><ChevronLeft size={16} /></button>
+          <span className="min-w-36 text-center text-sm font-bold">
+            {cursor.toLocaleDateString("id-ID", { month: "long", year: "numeric" })}
+          </span>
+          <button type="button" aria-label="Bulan berikutnya" className="rounded-lg p-1.5 text-muted hover:text-teal" onClick={() => move(1)}><ChevronRight size={16} /></button>
+          <button type="button" className="ml-1 rounded-full border border-slate-200 px-3 py-1 text-xs font-semibold"
+            onClick={() => { setCursor(new Date(today.getFullYear(), today.getMonth(), 1)); setSelected(todayKey); }}>Hari ini</button>
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-muted">
+        {["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((d) => <span key={d} className="py-1">{d}</span>)}
+        {cells.map((key, i) => key === null ? <span key={`x${i}`} /> : (
+          <button key={key} type="button" onClick={() => setSelected(key)}
+            className={`relative rounded-xl px-1 py-2 text-sm font-semibold transition ${
+              key === selected ? "bg-teal text-white" : key === todayKey ? "bg-teal/10 text-teal" : "hover:bg-slate-50"}`}>
+            {Number(key.slice(8))}
+            {(byDate.get(key)?.length ?? 0) > 0 && (
+              <span className={`absolute bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${key === selected ? "bg-white" : "bg-teal"}`} />
+            )}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 border-t border-slate-100 pt-3">
+        <p className="text-xs font-bold">{dateLabel(selected)}</p>
+        {agenda.length === 0 ? (
+          <p className="mt-1 text-xs text-muted">Tidak ada jadwal wawancara pada tanggal ini.</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {agenda.map((e) => (
+              <li key={e.id} className="flex flex-wrap items-center gap-x-2 text-xs">
+                <span className="rounded-full bg-teal/10 px-2 py-0.5 font-bold text-teal">{timeRangeLabel(e)}</span>
+                <b>{e.nama}</b>
+                <span className="text-muted">{e.pewawancara} · {e.ruangan} · {e.status} · {e.boardTitle}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <a href="#jadwal-wawancara" className="mt-2 inline-block text-xs font-bold text-teal">Kelola jadwal wawancara →</a>
+      </div>
+    </div>
+  );
+}
+
 export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
   histories: ConversionHistory[]; bank: BankQuestion[]; pendingCount: number; isAdmin: boolean;
 }) {
@@ -130,6 +222,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
           <a key={href} href={href} className="rounded-full border border-white/50 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm">{label}</a>
         ))}
       </div>
+      <InterviewCalendar />
       {histories.length > 0 && (
         <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
           <p className="text-sm font-bold">Aktivitas terakhir</p>
@@ -637,7 +730,7 @@ function Koreksi() {
 
 interface InterviewBoard {
   id: string; token: string; title: string;
-  entries: Array<{ id: string; nama: string; tanggal: string; jam: string; pewawancara: string; ruangan: string; status: string }>;
+  entries: InterviewEntryLike[];
   updated_at: string;
 }
 
@@ -645,13 +738,21 @@ function JadwalWawancara() {
   const [boards, setBoards] = useState<InterviewBoard[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [title, setTitle] = useState("Jadwal Wawancara Persiapan Ujian");
-  const [form, setForm] = useState({ nama: "", tanggal: "", jam: "", pewawancara: "", ruangan: "", status: "Terjadwal" });
+  const [form, setForm] = useState({ nama: "", tanggal: "", jamMulai: "", jamSelesai: "", pewawancara: "", ruangan: "", status: "Terjadwal" });
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [dayFilter, setDayFilter] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const active = boards.find((b) => b.id === activeId) ?? boards[0];
   const publicLink = active && typeof window !== "undefined" ? `${window.location.origin}/jadwal/${active.token}` : "";
+  const conflicts = useMemo(() => (active ? findConflicts(active.entries) : []), [active]);
+  const conflictIds = useMemo(() => (active ? conflictEntryIds(active.entries) : new Set<string>()), [active]);
+  const visibleGroups = useMemo(() => {
+    if (!active) return [];
+    const list = dayFilter ? active.entries.filter((e) => e.tanggal === dayFilter) : active.entries;
+    return groupByDay(list);
+  }, [active, dayFilter]);
 
   const load = async () => {
     try {
@@ -695,14 +796,45 @@ function JadwalWawancara() {
     finally { setBusy(false); }
   };
 
+  const draftEntry: InterviewEntryLike = {
+    id: editingEntryId ?? "__draft__", nama: form.nama, tanggal: form.tanggal,
+    jam: form.jamMulai, jamMulai: form.jamMulai, jamSelesai: form.jamSelesai,
+    pewawancara: form.pewawancara, ruangan: form.ruangan, status: form.status,
+  };
+  const draftConflicts = active && form.nama.trim() && form.tanggal && form.jamMulai
+    ? findConflicts([...active.entries.filter((e) => e.id !== editingEntryId), draftEntry])
+      .filter((c) => c.a.id === draftEntry.id || c.b.id === draftEntry.id)
+    : [];
+
   const saveEntry = () => {
     if (!active) { setError("Buat papan jadwal dulu."); return; }
     if (!form.nama.trim()) { setError("Nama siswa wajib diisi."); return; }
-    const entry = { id: editingEntryId ?? uid(), ...form };
+    if (!form.tanggal) { setError("Tanggal wajib diisi."); return; }
+    if (!form.jamMulai) { setError("Jam mulai wajib diisi."); return; }
+    const mulai = toMinutes(form.jamMulai);
+    const selesai = form.jamSelesai ? toMinutes(form.jamSelesai) : null;
+    if (selesai !== null && mulai !== null && selesai <= mulai) {
+      setError("Jam selesai harus setelah jam mulai."); return;
+    }
+    if (draftConflicts.length > 0) {
+      const detail = draftConflicts.map((c) => {
+        const other = c.a.id === draftEntry.id ? c.b : c.a;
+        return `${other.nama} (${timeRangeLabel(other)}, ${c.reason})`;
+      }).join("; ");
+      if (!window.confirm(`Jadwal ini bentrok dengan: ${detail}. Tetap simpan?`)) return;
+    }
+    const entry: InterviewEntryLike = { ...draftEntry, id: editingEntryId ?? uid(), jamSelesai: form.jamSelesai || addMinutes(form.jamMulai, 30) };
     const entries = editingEntryId
       ? active.entries.map((e) => (e.id === editingEntryId ? entry : e))
       : [...active.entries, entry];
-    setForm({ nama: "", tanggal: form.tanggal, jam: "", pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal" });
+    // Siapkan slot berikutnya: mulai dari jam selesai slot ini, durasi sama.
+    const duration = selesai !== null && mulai !== null ? selesai - mulai : 30;
+    const nextStart = entry.jamSelesai ?? "";
+    setForm({
+      nama: "", tanggal: form.tanggal, jamMulai: nextStart,
+      jamSelesai: addMinutes(nextStart, duration),
+      pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal",
+    });
     setEditingEntryId(null);
     void saveBoard(entries);
   };
@@ -711,10 +843,20 @@ function JadwalWawancara() {
     <section id="jadwal-wawancara" className={sectionClass}>
       <div className="flex items-center gap-3"><CalendarClock className="text-teal" size={20} /><h2 className="text-lg font-bold">Penjadwalan Wawancara</h2></div>
       <p className="mt-1 text-sm text-muted">
-        Buat jadwal wawancara persiapan ujian siswa, lalu bagikan link publiknya. Siswa membuka link tanpa login dan hanya bisa melihat (read-only); yang bisa mengedit hanya akun yang login di sini.
+        Atur jadwal per hari dengan rentang jam mulai–selesai tiap siswa, lalu bagikan link publiknya. Siswa membuka link tanpa login dan hanya bisa melihat (read-only); yang bisa mengedit hanya akun yang login di sini.
       </p>
       {notice && <p className="mt-3 rounded-xl bg-teal/10 px-3 py-2 text-xs font-semibold text-teal">{notice}</p>}
       {error && <p className="mt-3 text-xs font-semibold text-rose-700">{error}</p>}
+      {conflicts.length > 0 && (
+        <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+          <p className="flex items-center gap-1.5"><AlertTriangle size={14} /> {conflicts.length} bentrok jadwal terdeteksi:</p>
+          <ul className="mt-1 list-disc pl-5 font-medium">
+            {conflicts.map((c, i) => (
+              <li key={i}>{dateLabel(c.a.tanggal)} · {c.a.nama} ({timeRangeLabel(c.a)}) × {c.b.nama} ({timeRangeLabel(c.b)}) — {c.reason}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="min-w-64 flex-1"><span className={labelClass}>Judul papan jadwal</span>
           <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
@@ -750,13 +892,26 @@ function JadwalWawancara() {
           </div>
         </div>
       )}
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label><span className={labelClass}>Nama siswa</span>
           <input className={inputClass} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></label>
         <label><span className={labelClass}>Tanggal</span>
           <input type="date" className={inputClass} value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })} /></label>
-        <label><span className={labelClass}>Jam</span>
-          <input type="time" className={inputClass} value={form.jam} onChange={(e) => setForm({ ...form, jam: e.target.value })} /></label>
+        <label><span className={labelClass}>Jam mulai</span>
+          <input type="time" className={inputClass} value={form.jamMulai}
+            onChange={(e) => setForm({ ...form, jamMulai: e.target.value, jamSelesai: form.jamSelesai && toMinutes(form.jamSelesai)! > toMinutes(e.target.value)! ? form.jamSelesai : addMinutes(e.target.value, 30) })} /></label>
+        <label><span className={labelClass}>Jam selesai</span>
+          <input type="time" className={inputClass} value={form.jamSelesai} onChange={(e) => setForm({ ...form, jamSelesai: e.target.value })} /></label>
+        <div>
+          <span className={labelClass}>Durasi cepat</span>
+          <div className="flex flex-wrap gap-1.5">
+            {[15, 30, 45, 60].map((d) => (
+              <button key={d} type="button" disabled={!form.jamMulai}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                onClick={() => setForm({ ...form, jamSelesai: addMinutes(form.jamMulai, d) })}>{d} mnt</button>
+            ))}
+          </div>
+        </div>
         <label><span className={labelClass}>Pewawancara</span>
           <input className={inputClass} value={form.pewawancara} onChange={(e) => setForm({ ...form, pewawancara: e.target.value })} /></label>
         <label><span className={labelClass}>Ruangan / link meeting</span>
@@ -766,27 +921,60 @@ function JadwalWawancara() {
             <option>Terjadwal</option><option>Terkonfirmasi</option><option>Selesai</option><option>Reschedule</option><option>Tidak hadir</option>
           </select></label>
       </div>
+      {draftConflicts.length > 0 && (
+        <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+          <AlertTriangle size={14} /> Slot ini bentrok dengan {draftConflicts.map((c) => (c.a.id === draftEntry.id ? c.b.nama : c.a.nama)).join(", ")} — kamu akan diminta konfirmasi saat menyimpan.
+        </p>
+      )}
       <button type="button" className={`${btnClass} mt-3`} disabled={busy || !active} onClick={saveEntry}>
         <Plus size={14} /> {editingEntryId ? "Simpan perubahan jadwal" : "Tambah ke jadwal"}</button>
+      {editingEntryId && (
+        <button type="button" className={`${ghostClass} mt-3 ml-2`} onClick={() => {
+          setEditingEntryId(null);
+          setForm({ nama: "", tanggal: form.tanggal, jamMulai: "", jamSelesai: "", pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal" });
+        }}>Batal edit</button>
+      )}
       {active && (
-        <ul className="mt-4 space-y-2">
-          {[...active.entries].sort((a, b) => `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`)).map((e) => (
-            <li key={e.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 px-3 py-2.5 text-sm">
-              <span className="min-w-0">
-                <b>{e.nama}</b> <span className="text-muted">· {e.tanggal} {e.jam} · {e.pewawancara} · {e.ruangan} · {e.status}</span>
-              </span>
-              <span className="flex shrink-0 gap-1">
-                <button type="button" aria-label="Edit jadwal" className="rounded-lg p-2 text-muted hover:text-teal"
-                  onClick={() => { setEditingEntryId(e.id); setForm({ nama: e.nama, tanggal: e.tanggal, jam: e.jam, pewawancara: e.pewawancara, ruangan: e.ruangan, status: e.status }); }}>
-                  <Pencil size={15} /></button>
-                <button type="button" aria-label="Hapus jadwal" className="rounded-lg p-2 text-muted hover:text-rose-700"
-                  onClick={() => void saveBoard(active.entries.filter((x) => x.id !== e.id))}>
-                  <Trash2 size={15} /></button>
-              </span>
-            </li>
+        <div className="mt-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h3 className="text-sm font-bold">Agenda per hari</h3>
+            <label className="flex items-center gap-2 text-xs font-semibold text-muted">Lihat tanggal
+              <input type="date" className={`${inputClass} w-auto`} value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} />
+              {dayFilter && <button type="button" className="font-bold text-teal" onClick={() => setDayFilter("")}>Semua hari</button>}
+            </label>
+          </div>
+          {visibleGroups.length === 0 && (
+            <p className="mt-3 text-sm text-muted">{dayFilter ? "Tidak ada jadwal pada tanggal ini." : "Belum ada siswa terjadwal di papan ini."}</p>
+          )}
+          {visibleGroups.map((group) => (
+            <div key={group.tanggal} className="mt-4">
+              <p className="flex flex-wrap items-center gap-2 text-sm font-bold">
+                {dateLabel(group.tanggal)}
+                <span className="rounded-full bg-teal/10 px-2 py-0.5 text-[11px] font-bold text-teal">{group.entries.length} siswa</span>
+              </p>
+              <ul className="mt-2 space-y-2">
+                {group.entries.map((e) => (
+                  <li key={e.id} className={`flex items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-sm ${conflictIds.has(e.id) ? "border-amber-300 bg-amber-50" : "border-slate-100"}`}>
+                    <span className="min-w-0">
+                      <span className="mr-2 rounded-full bg-teal/10 px-2 py-0.5 text-xs font-bold text-teal">{timeRangeLabel(e)}</span>
+                      <b>{e.nama}</b>
+                      <span className="text-muted"> · {e.pewawancara} · {e.ruangan} · {e.status}</span>
+                      {conflictIds.has(e.id) && <span className="ml-2 text-xs font-bold text-amber-700">⚠ bentrok</span>}
+                    </span>
+                    <span className="flex shrink-0 gap-1">
+                      <button type="button" aria-label="Edit jadwal" className="rounded-lg p-2 text-muted hover:text-teal"
+                        onClick={() => { setEditingEntryId(e.id); setForm({ nama: e.nama, tanggal: e.tanggal, jamMulai: startTime(e), jamSelesai: e.jamSelesai ?? addMinutes(startTime(e), 30), pewawancara: e.pewawancara, ruangan: e.ruangan, status: e.status }); }}>
+                        <Pencil size={15} /></button>
+                      <button type="button" aria-label="Hapus jadwal" className="rounded-lg p-2 text-muted hover:text-rose-700"
+                        onClick={() => void saveBoard(active.entries.filter((x) => x.id !== e.id))}>
+                        <Trash2 size={15} /></button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-          {active.entries.length === 0 && <li className="text-sm text-muted">Belum ada siswa terjadwal di papan ini.</li>}
-        </ul>
+        </div>
       )}
     </section>
   );
