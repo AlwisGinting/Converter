@@ -23,6 +23,7 @@ import {
 } from "@/lib/interview-invite";
 import { DateField, TimePicker } from "./ui-controls";
 import { formatTanggal } from "@/lib/format-date";
+import { printReport } from "@/lib/print-report";
 import type { Student } from "./star-ed";
 
 export interface BankQuestion {
@@ -245,16 +246,83 @@ interface Reminders {
   pendaftarBaru: Array<{ nama: string; kelas_tujuan: string; program: string }>;
 }
 
+const NOTIFY_SEEN_KEY = "stared-notifikasi-terlihat";
+
+function notifyBrowser(title: string, body: string, hash: string) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const n = new Notification(title, { body, tag: `stared-${hash}` });
+    n.onclick = () => { window.focus(); window.location.hash = hash; n.close(); };
+  } catch { /* notifikasi opsional */ }
+}
+
+/** Notifikasi browser: pendaftar baru & wawancara ≤60 menit, sekali per item. */
+function checkNotifications(data: Reminders, role: UserRole) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  let seen: string[] = [];
+  try { seen = JSON.parse(localStorage.getItem(NOTIFY_SEEN_KEY) || "[]") as string[]; } catch { seen = []; }
+  const seenSet = new Set(seen);
+  const fresh: string[] = [];
+  if (canAccessMenu(role, "pendaftaran")) {
+    for (const e of data.pendaftarBaru) {
+      const key = `daftar:${data.today}:${e.nama}`;
+      if (!seenSet.has(key)) {
+        fresh.push(key);
+        notifyBrowser("Pendaftar baru — Star Ed",
+          `${e.nama}${e.kelas_tujuan ? ` · Kelas ${e.kelas_tujuan}` : ""}${e.program ? ` · ${e.program}` : ""}`,
+          "pendaftaran");
+      }
+    }
+  }
+  if (canAccessMenu(role, "jadwal-wawancara")) {
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    for (const e of data.wawancaraHariIni) {
+      const start = toMinutes(e.jam);
+      if (start === null) continue;
+      const diff = start - nowMin;
+      const key = `wawancara:${data.today}:${e.nama}:${e.jam}`;
+      if (diff >= 0 && diff <= 60 && !seenSet.has(key)) {
+        fresh.push(key);
+        notifyBrowser("Wawancara sebentar lagi — Star Ed",
+          `${e.jam} · ${e.nama}${e.pewawancara ? ` · ${e.pewawancara}` : ""}${e.ruangan ? ` · ${e.ruangan}` : ""}`,
+          "jadwal-wawancara");
+      }
+    }
+  }
+  if (fresh.length) {
+    try {
+      localStorage.setItem(NOTIFY_SEEN_KEY, JSON.stringify([...seen, ...fresh].slice(-200)));
+    } catch { /* abaikan */ }
+  }
+}
+
 function TodayReminders({ role }: { role: UserRole }) {
   const [data, setData] = useState<Reminders | null>(null);
+  const [notifPerm, setNotifPerm] = useState<string>("default");
   useEffect(() => {
+    if ("Notification" in window) setNotifPerm(Notification.permission);
     let alive = true;
-    fetch("/api/reminders", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: Reminders | null) => { if (alive) setData(d); })
-      .catch(() => { /* pengingat opsional */ });
-    return () => { alive = false; };
-  }, []);
+    const load = () => {
+      fetch("/api/reminders", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: Reminders | null) => {
+          if (!alive || !d) return;
+          setData(d);
+          checkNotifications(d, role);
+        })
+        .catch(() => { /* pengingat opsional */ });
+    };
+    load();
+    const timer = window.setInterval(load, 60_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [role]);
+  const enableNotifications = async () => {
+    if (!("Notification" in window)) return;
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm === "granted" && data) checkNotifications(data, role);
+  };
   if (!data) return null;
   const rp = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
   const blocks: Array<{ title: string; href: string; lines: string[] }> = [];
@@ -275,7 +343,20 @@ function TodayReminders({ role }: { role: UserRole }) {
       lines: data.pendaftarBaru.slice(0, 5).map((e) => `${e.nama}${e.kelas_tujuan ? ` · Kelas ${e.kelas_tujuan}` : ""}${e.program ? ` · ${e.program}` : ""}`) });
   return (
     <div className="rounded-3xl border border-amber-200/80 bg-amber-50/60 p-4 shadow-card">
-      <p className="text-sm font-bold">Pengingat hari ini · {data.dayName}, {data.today}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-bold">Pengingat hari ini · {data.dayName}, {data.today}</p>
+        {"Notification" in window && notifPerm !== "granted" && (
+          <button type="button" onClick={() => void enableNotifications()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-rose-600 shadow-sm ring-1 ring-rose-100 transition hover:bg-rose-50 active:scale-95">
+            <Bell size={13} /> {notifPerm === "denied" ? "Notifikasi diblokir browser" : "Aktifkan notifikasi pendaftar & wawancara"}
+          </button>
+        )}
+        {notifPerm === "granted" && (
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal">
+            <Bell size={13} /> Notifikasi aktif
+          </span>
+        )}
+      </div>
       {blocks.length === 0
         ? <p className="mt-1 text-xs text-muted">Tidak ada jadwal, tunggakan, tenggat, atau pendaftar baru yang perlu perhatian hari ini.</p>
         : <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -721,9 +802,31 @@ function Analitik({ histories, bank }: { histories: ConversionHistory[]; bank: B
   };
   const totalPg = histories.reduce((s, h) => s + (h.total_pg || 0), 0);
   const totalEsai = histories.reduce((s, h) => s + (h.total_essay || 0), 0);
+  const exportPdf = () => {
+    const rows: Array<Array<string | number>> = [
+      ["Dokumen dikonversi", histories.length],
+      ["Soal PG terkonversi", totalPg],
+      ["Soal esai terkonversi", totalEsai],
+      ["Soal di Bank Soal", bank.length],
+      ...byMonth.map(([k, v]): Array<string | number> => [`Konversi ${k}`, v]),
+      ...countBy((q) => q.mapel || "Umum").map(([k, v]): Array<string | number> => [`Bank Soal mapel ${k}`, v]),
+      ...countBy((q) => q.kesulitan).map(([k, v]): Array<string | number> => [`Bank Soal kesulitan ${k}`, v]),
+    ];
+    printReport({
+      title: "Laporan & Analitik",
+      subtitle: "Ringkasan konversi soal dan Bank Soal Star Ed",
+      headers: ["Indikator", "Jumlah"],
+      rows,
+    });
+  };
   return (
     <section id="analitik" className={sectionClass}>
-      <div className="flex items-center gap-3"><BarChart3 className="text-teal" size={20} /><h2 className="text-lg font-bold">Laporan &amp; Analitik</h2></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3"><BarChart3 className="text-teal" size={20} /><h2 className="text-lg font-bold">Laporan &amp; Analitik</h2></div>
+        <button type="button" className={ghostClass} onClick={exportPdf}>
+          <Download size={14} /> Ekspor PDF
+        </button>
+      </div>
       <p className="mt-1 text-sm text-muted">
         {histories.length} dokumen dikonversi · {totalPg} soal PG · {totalEsai} soal esai · {bank.length} soal di Bank Soal
         ({bank.filter((q) => q.type === "pg").length} PG, {bank.filter((q) => q.type === "esai").length} esai).

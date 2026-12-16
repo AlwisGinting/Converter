@@ -1,5 +1,6 @@
 "use client";
 import { DateField } from "./ui-controls";
+import { printReport } from "@/lib/print-report";
 
 import {
   BookOpen, Copy, Download, Link2, MessageCircle, Pencil, Plus, RefreshCw,
@@ -165,6 +166,19 @@ export function PembayaranSpp() {
     if (phone) window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, "_blank");
     else setError(`Nomor WhatsApp orang tua ${p.nama} belum ada di Data Siswa.`);
   };
+  const exportPdf = () => {
+    const totalNominal = visible.reduce((sum, p) => sum + Number(p.nominal), 0);
+    const totalDibayar = visible.reduce((sum, p) => sum + Number(p.dibayar), 0);
+    printReport({
+      title: `Laporan SPP${filterBulan ? ` ${monthLabel(filterBulan)}` : ""}`,
+      subtitle: `${visible.length} tagihan · ${visible.filter((p) => p.status === "Lunas").length} lunas · ${visible.filter((p) => p.status !== "Lunas").length} belum lunas`,
+      headers: ["Nama", "Kelas", "Program", "Bulan", "Nominal", "Dibayar", "Sisa", "Status"],
+      rows: visible.map((p) => [p.nama, p.kelas, p.program, monthLabel(p.bulan),
+        rupiah(Number(p.nominal)), rupiah(Number(p.dibayar)),
+        rupiah(Number(p.nominal) - Number(p.dibayar)), p.status]),
+      footer: `Total tagihan ${rupiah(totalNominal)} · Pemasukan ${rupiah(totalDibayar)} · Sisa ${rupiah(totalNominal - totalDibayar)}`,
+    });
+  };
   const exportCsv = () => downloadCsv([
     "nama,kelas,program,bulan,nominal,dibayar,sisa,status,tanggal_bayar,metode,catatan",
     ...visible.map((p) => [p.nama, p.kelas, p.program, p.bulan, p.nominal, p.dibayar,
@@ -178,7 +192,10 @@ export function PembayaranSpp() {
           <h2 className="flex items-center gap-2 text-lg font-bold"><Wallet size={19} className="text-teal" /> Pembayaran SPP</h2>
           <p className="mt-1 text-sm text-muted">Tagihan per siswa per bulan, status lunas/sebagian/belum, pengingat WhatsApp ke orang tua, dan laporan pemasukan.</p>
         </div>
-        <button type="button" className={ghostClass} disabled={visible.length === 0} onClick={exportCsv}><Download size={14} /> Ekspor CSV</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={ghostClass} disabled={visible.length === 0} onClick={exportPdf}><Download size={14} /> Ekspor PDF</button>
+          <button type="button" className={ghostClass} disabled={visible.length === 0} onClick={exportCsv}><Download size={14} /> Ekspor CSV</button>
+        </div>
       </div>
       {error && <p role="alert" className="mt-3 text-sm font-semibold text-rose-700">{error}</p>}
       {notice && <p className="mt-3 text-sm font-semibold text-teal">{notice}</p>}

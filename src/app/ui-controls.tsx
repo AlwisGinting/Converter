@@ -1,6 +1,9 @@
 "use client";
-import { CalendarDays, Check, Clock3 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { CalendarDays, Check, ChevronDown, ChevronUp, Clock3, Grid3x3, MoveVertical } from "lucide-react";
+import {
+  useEffect, useId, useRef, useState,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
+} from "react";
 import { formatTanggal } from "@/lib/format-date";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -9,6 +12,7 @@ const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
 const QUICK_TIMES = ["07:00", "08:00", "09:00", "13:00", "15:30", "19:00"];
 const STEPS = [-15, -5, 5, 15];
+const ITEM_H = 38;
 
 /**
  * Urai jam ketikan: "08:30", "8.30", "830", "0830", atau "8" (= 08:00).
@@ -23,18 +27,136 @@ function parseTime(raw: string): { h: number; m: number } | null {
   return h <= 23 && m <= 59 ? { h, m } : null;
 }
 
+const wrapIndex = (i: number, len: number) => ((i % len) + len) % len;
+
 /**
- * Pemilih jam presisi (pengganti roda scroll yang sering terlewat):
- * grid jam 0–23, grid menit kelipatan 5, ketik manual HH:MM / 8.30,
- * langkah ±5/±15 menit, dan jam cepat. Nilai tetap "HH:MM".
+ * Roda jam/menit ala alarm iOS yang presisi:
+ * klik-tahan lalu geser (drag) ke atas/bawah, scroll roda mouse,
+ * klik angka tetangga, atau tombol panah saat fokus. Nilai menempel
+ * (snap) per langkah dan langsung diterapkan, jadi tidak terlewat.
+ */
+function DragWheel({ values, selected, onSelect, ariaLabel }: {
+  values: number[]; selected: number; onSelect: (v: number) => void; ariaLabel: string;
+}) {
+  const len = values.length;
+  const selectedIndex = Math.max(0, values.indexOf(selected));
+  const [shift, setShift] = useState(0); // geseran visual px selama drag
+  const [settling, setSettling] = useState(false);
+  const drag = useRef<{ startY: number; startIndex: number; moved: boolean } | null>(null);
+  const wheelAcc = useRef(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const selectIndex = (i: number) => onSelect(values[wrapIndex(i, len)]);
+
+  // Scroll roda mouse: 1 langkah per ±40px akumulasi, halaman tidak ikut scroll.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      wheelAcc.current += e.deltaY;
+      const steps = Math.trunc(wheelAcc.current / 40);
+      if (steps !== 0) {
+        wheelAcc.current -= steps * 40;
+        selectIndex(selectedIndex + steps);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIndex, len]);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    drag.current = { startY: e.clientY, startIndex: selectedIndex, moved: false };
+    setSettling(false);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dy) > 4) d.moved = true;
+    // Posisi kontinu: geser ke atas = nilai naik. Snap ke langkah terdekat,
+    // sisa geseran jadi offset visual supaya gerakan terasa halus.
+    const pos = d.startIndex - dy / ITEM_H;
+    const snapped = Math.round(pos);
+    setShift((snapped - pos) * ITEM_H);
+    if (wrapIndex(snapped, len) !== selectedIndex) selectIndex(snapped);
+  };
+  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    setSettling(true);
+    setShift(0);
+    if (d && !d.moved) {
+      // Klik biasa pada angka tetangga: lompat ke angka yang diklik.
+      const rect = e.currentTarget.getBoundingClientRect();
+      const offset = Math.round((e.clientY - rect.top - rect.height / 2) / ITEM_H);
+      if (offset !== 0) selectIndex(selectedIndex + offset);
+    }
+  };
+
+  return (
+    <div ref={boxRef} role="listbox" aria-label={ariaLabel} tabIndex={0}
+      aria-activedescendant={undefined}
+      title="Klik-tahan lalu geser, atau scroll"
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+      onPointerUp={endDrag} onPointerCancel={endDrag}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown") { e.preventDefault(); selectIndex(selectedIndex + 1); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); selectIndex(selectedIndex - 1); }
+        else if (e.key === "PageDown") { e.preventDefault(); selectIndex(selectedIndex + 5); }
+        else if (e.key === "PageUp") { e.preventDefault(); selectIndex(selectedIndex - 5); }
+      }}
+      className="relative h-[190px] flex-1 cursor-grab touch-none select-none overflow-hidden rounded-2xl bg-white/50 shadow-inner ring-1 ring-rose-100/80 outline-none focus-visible:ring-2 focus-visible:ring-rose-400 active:cursor-grabbing">
+      {/* Pita tengah penanda pilihan */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-1.5 top-1/2 z-10 h-[38px] -translate-y-1/2 rounded-xl bg-gradient-to-b from-rose-500/15 to-pink-500/15 ring-1 ring-rose-300/70" />
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-20 h-14 bg-gradient-to-b from-white/90 to-transparent" />
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-14 bg-gradient-to-t from-white/90 to-transparent" />
+      <div className="absolute inset-x-0 top-1/2"
+        style={{
+          transform: `translateY(calc(-${ITEM_H / 2}px + ${shift}px))`,
+          transition: settling ? "transform 160ms ease-out" : "none",
+        }}>
+        {[-3, -2, -1, 0, 1, 2, 3].map((offset) => {
+          const v = values[wrapIndex(selectedIndex + offset, len)];
+          const dist = Math.abs(offset);
+          return (
+            <div key={offset} role="option" aria-selected={offset === 0}
+              className={`flex items-center justify-center tabular-nums ${
+                offset === 0
+                  ? "text-[26px] font-extrabold text-rose-600"
+                  : dist === 1 ? "text-lg font-bold text-slate-500"
+                  : dist === 2 ? "text-base font-semibold text-slate-400"
+                  : "text-sm font-semibold text-slate-300"
+              }`}
+              style={{ height: ITEM_H, transform: `translateY(${offset * ITEM_H}px)`, position: offset === 0 ? "relative" : "absolute", insetInline: 0, top: 0 }}>
+              {pad(v)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Pemilih jam tiga cara dalam satu kontrol (keputusan final):
+ * 1) Ketik langsung di kolomnya (08:30 / 8.30 / 830, panah ↑↓ ±5 menit),
+ * 2) Tab "Geser": klik-tahan + drag / scroll roda ala alarm, snap 5 menit,
+ * 3) Tab "Grid": klik jam & menit seperti kalender.
+ * Nilai tetap "HH:MM".
  */
 export function TimePicker({ value, onChange, label }: {
   value: string; onChange: (v: string) => void; label?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"geser" | "grid">("geser");
   const [alignRight, setAlignRight] = useState(false);
   const [openUp, setOpenUp] = useState(false);
   const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [triggerDraft, setTriggerDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const discardDraft = useRef(false);
@@ -44,46 +166,39 @@ export function TimePicker({ value, onChange, label }: {
   const parsed = value ? parseTime(value) : null;
   const h = parsed?.h ?? 8;
   const m = parsed?.m ?? 0;
+  const snappedMinute = MINUTES.reduce((best, n) => (Math.abs(n - m) < Math.abs(best - m) ? n : best), 0);
 
   const apply = (nextH: number, nextM: number) => {
-    const next = toValue(nextH, nextM);
+    const next = toValue(wrapIndex(nextH, 24), wrapIndex(nextM, 60));
     setDraft(next);
     setError(null);
     onChange(next);
   };
 
-  /** Terapkan ketikan manual. Kosong = batalkan ketikan, nilai lama tetap. */
-  const commitDraft = (closeAfter: boolean): boolean => {
-    const text = draft.trim();
-    if (!text) {
-      setDraft(parsed ? toValue(parsed.h, parsed.m) : "");
-      setError(null);
-      if (closeAfter) setOpen(false);
-      return true;
-    }
-    const next = parseTime(text);
+  const commitText = (text: string): boolean => {
+    const trimmed = text.trim();
+    if (!trimmed) { setError(null); return true; }
+    const next = parseTime(trimmed);
     if (!next) {
       setError("Format jam tidak valid. Contoh: 08:30 atau 8.30 (jam 00–23, menit 00–59).");
       return false;
     }
-    if (parsed && next.h === parsed.h && next.m === parsed.m) {
-      setDraft(toValue(next.h, next.m));
-      setError(null);
-    } else {
-      apply(next.h, next.m);
-    }
-    if (closeAfter) setOpen(false);
+    apply(next.h, next.m);
     return true;
   };
 
-  // Draft ketik mengikuti nilai terpilih setiap popover dibuka / nilai berubah
-  // (klik grid, langkah, jam cepat), tanpa menimpa ketikan yang sedang berjalan.
+  const commitDraft = (closeAfter: boolean): boolean => {
+    const ok = commitText(draft);
+    if (!draft.trim()) setDraft(parsed ? toValue(parsed.h, parsed.m) : "");
+    if (ok && closeAfter) setOpen(false);
+    return ok;
+  };
+
   useEffect(() => {
     if (open) {
       setDraft(parsed ? toValue(parsed.h, parsed.m) : "");
       setError(null);
     }
-    // parsed diturunkan dari value; cukup picu saat open/value berubah.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, value]);
 
@@ -91,15 +206,12 @@ export function TimePicker({ value, onChange, label }: {
     if (!open) return;
     const onMouseDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
-        commitDraft(false); // ketikan valid ikut diterapkan saat klik di luar
+        commitDraft(false);
         setOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        discardDraft.current = true;
-        setOpen(false);
-      }
+      if (e.key === "Escape") { discardDraft.current = true; setOpen(false); }
     };
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKeyDown);
@@ -107,7 +219,6 @@ export function TimePicker({ value, onChange, label }: {
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-    // commitDraft membaca draft/value terbaru; pasang ulang listener tiap berubah.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draft, value]);
 
@@ -117,7 +228,7 @@ export function TimePicker({ value, onChange, label }: {
       const width = Math.min(320, window.innerWidth - 16);
       setAlignRight(rect.left + width > window.innerWidth - 8 && rect.right - width >= 8);
       const spaceBelow = window.innerHeight - rect.bottom;
-      setOpenUp(spaceBelow < 480 && rect.top > spaceBelow);
+      setOpenUp(spaceBelow < 520 && rect.top > spaceBelow);
     }
     setOpen((o) => !o);
   };
@@ -127,7 +238,6 @@ export function TimePicker({ value, onChange, label }: {
     apply(Math.floor(total / 60), total % 60);
   };
 
-  /** Navigasi panah/Home/End antar tombol grid (Enter/Spasi memilih). */
   const gridKeys = (cols: number) => (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const deltas: Record<string, number> = {
       ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols,
@@ -154,20 +264,39 @@ export function TimePicker({ value, onChange, label }: {
 
   return (
     <div ref={ref} className="relative">
-      <button type="button" aria-label={label ?? "Pilih jam"} aria-haspopup="dialog" aria-expanded={open}
-        onClick={toggle}
-        className="flex w-full items-center justify-between rounded-2xl border border-rose-100 bg-white/80 px-3 py-2 text-sm font-bold tabular-nums text-ink shadow-sm outline-none transition hover:border-rose-200 focus:border-rose-300">
-        <span className={parsed ? "" : "text-slate-400"}>
-          {parsed ? `${pad(h)}.${pad(m)}` : value || "Pilih jam"}
-        </span>
-        <Clock3 size={16} className="text-rose-400" />
-      </button>
+      {/* Kolom bisa diketik langsung; tombol jam membuka pemilih geser/grid */}
+      <div className={`flex w-full items-center overflow-hidden rounded-2xl border bg-white/80 shadow-sm transition focus-within:border-rose-300 focus-within:ring-2 focus-within:ring-rose-100 ${
+        error && !open ? "border-rose-400" : "border-rose-100 hover:border-rose-200"}`}>
+        <input
+          aria-label={`${label ?? "Jam"} — ketik langsung, contoh 08:30`}
+          inputMode="numeric" autoComplete="off" placeholder="Pilih jam"
+          title="Ketik jam langsung, contoh 08:30 atau 8.30. Panah atas/bawah ±5 menit."
+          value={editing ? triggerDraft : parsed ? `${pad(h)}.${pad(m)}` : ""}
+          onFocus={() => { setEditing(true); setTriggerDraft(parsed ? toValue(parsed.h, parsed.m) : ""); }}
+          onChange={(e) => { setTriggerDraft(e.target.value); if (error) setError(null); }}
+          onBlur={() => {
+            setEditing(false);
+            if (triggerDraft.trim() && !commitText(triggerDraft)) setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { e.preventDefault(); if (commitText(triggerDraft)) (e.target as HTMLInputElement).blur(); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); step(e.shiftKey ? 60 : 5); setTriggerDraft(toValue(...(() => { const t = (((h * 60 + m + (e.shiftKey ? 60 : 5)) % 1440) + 1440) % 1440; return [Math.floor(t / 60), t % 60] as const; })())); }
+            else if (e.key === "ArrowDown") { e.preventDefault(); step(e.shiftKey ? -60 : -5); setTriggerDraft(toValue(...(() => { const t = (((h * 60 + m - (e.shiftKey ? 60 : 5)) % 1440) + 1440) % 1440; return [Math.floor(t / 60), t % 60] as const; })())); }
+            else if (e.key === "Escape") { setTriggerDraft(parsed ? toValue(parsed.h, parsed.m) : ""); (e.target as HTMLInputElement).blur(); }
+          }}
+          className="w-full min-w-0 bg-transparent px-3 py-2 text-sm font-bold tabular-nums text-ink outline-none placeholder:font-semibold placeholder:text-slate-400" />
+        <button type="button" aria-label={label ?? "Pilih jam"} aria-haspopup="dialog" aria-expanded={open}
+          title="Pilih jam: geser atau grid"
+          onClick={toggle}
+          className="shrink-0 px-2.5 py-2 text-rose-400 transition hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400">
+          <Clock3 size={16} />
+        </button>
+      </div>
       {open && (
         <div role="dialog" aria-label={label ?? "Pilih jam"}
           className={`absolute z-40 w-[320px] max-w-[calc(100vw-1rem)] rounded-[28px] border border-white/70 bg-white/85 p-3.5 shadow-2xl shadow-rose-200/50 backdrop-blur-2xl ${
             alignRight ? "right-0" : "left-0"
           } ${openUp ? "bottom-full mb-2" : "top-full mt-2"}`}>
-          {/* Kepala: jam terpilih + ketik manual */}
           <div className="flex items-end justify-between gap-3">
             <div>
               <div className={sectionLabel}>{label ?? "Pilih jam"}</div>
@@ -207,49 +336,83 @@ export function TimePicker({ value, onChange, label }: {
             </p>
           )}
 
-          {/* Langkah menit (memutar melewati tengah malam) */}
-          <div className="mt-3 grid grid-cols-4 gap-1" aria-label="Geser menit">
-            {STEPS.map((s) => (
-              <button key={s} type="button" onClick={() => step(s)}
-                aria-label={`${s > 0 ? "Tambah" : "Kurangi"} ${Math.abs(s)} menit`}
-                className="rounded-full bg-rose-50 px-2 py-1.5 text-[11px] font-bold tabular-nums text-rose-600 ring-1 ring-rose-100 transition hover:bg-rose-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400">
-                {s > 0 ? `+${s}` : `−${Math.abs(s)}`} mnt
+          {/* Tab mode: Geser (drag/scroll) atau Grid (klik) */}
+          <div className="mt-3 grid grid-cols-2 gap-1 rounded-full bg-rose-50/80 p-1 ring-1 ring-rose-100" role="tablist" aria-label="Cara memilih jam">
+            {([["geser", "Geser", MoveVertical], ["grid", "Grid", Grid3x3]] as const).map(([key, text, Icon]) => (
+              <button key={key} type="button" role="tab" aria-selected={mode === key}
+                onClick={() => setMode(key)}
+                className={`flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${
+                  mode === key
+                    ? "bg-gradient-to-b from-rose-500 to-pink-600 text-white shadow-md shadow-rose-300/60"
+                    : "text-rose-600 hover:bg-white/70"
+                }`}>
+                <Icon size={13} /> {text}
               </button>
             ))}
           </div>
 
-          {/* Grid jam 0–23 */}
-          <div className={`${sectionLabel} mb-1.5 mt-3`}>Jam</div>
-          <div className="grid grid-cols-6 gap-1" role="group" aria-label="Pilih jam" onKeyDown={gridKeys(6)}>
-            {HOURS.map((n) => (
-              <button key={n} type="button" onClick={() => apply(n, m)}
-                aria-label={`Jam ${pad(n)}`} aria-pressed={parsed !== null && n === h}
-                className={cellClass(parsed !== null && n === h)}>
-                {pad(n)}
-              </button>
-            ))}
-          </div>
+          {mode === "geser" ? (
+            <>
+              <div className="mt-3 flex items-stretch gap-2">
+                <div className="flex flex-1 flex-col">
+                  <div className={`${sectionLabel} mb-1.5 text-center`}>Jam</div>
+                  <DragWheel values={HOURS} selected={h} ariaLabel="Geser untuk memilih jam"
+                    onSelect={(v) => apply(v, m)} />
+                </div>
+                <div aria-hidden className="flex items-center pt-6 text-2xl font-extrabold text-rose-300">:</div>
+                <div className="flex flex-1 flex-col">
+                  <div className={`${sectionLabel} mb-1.5 text-center`}>Menit · 5</div>
+                  <DragWheel values={MINUTES} selected={snappedMinute} ariaLabel="Geser untuk memilih menit kelipatan 5"
+                    onSelect={(v) => apply(h, v)} />
+                </div>
+              </div>
+              <p className="mt-2 text-center text-[11px] font-semibold text-slate-400">
+                Klik-tahan lalu geser, scroll, atau klik angka tetangga.
+                {parsed && m % 5 !== 0 ? ` Menit kini :${pad(m)} — ketik untuk presisi.` : ""}
+              </p>
+              <div className="mt-2 grid grid-cols-4 gap-1" aria-label="Geser menit">
+                {STEPS.map((s) => (
+                  <button key={s} type="button" onClick={() => step(s)}
+                    aria-label={`${s > 0 ? "Tambah" : "Kurangi"} ${Math.abs(s)} menit`}
+                    className="flex items-center justify-center gap-0.5 rounded-full bg-rose-50 px-2 py-1.5 text-[11px] font-bold tabular-nums text-rose-600 ring-1 ring-rose-100 transition hover:bg-rose-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400">
+                    {s < 0 ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+                    {s > 0 ? `+${s}` : `−${Math.abs(s)}`} mnt
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={`${sectionLabel} mb-1.5 mt-3`}>Jam</div>
+              <div className="grid grid-cols-6 gap-1" role="group" aria-label="Pilih jam" onKeyDown={gridKeys(6)}>
+                {HOURS.map((n) => (
+                  <button key={n} type="button" onClick={() => apply(n, m)}
+                    aria-label={`Jam ${pad(n)}`} aria-pressed={parsed !== null && n === h}
+                    className={cellClass(parsed !== null && n === h)}>
+                    {pad(n)}
+                  </button>
+                ))}
+              </div>
+              <div className="mb-1.5 mt-3 flex items-baseline justify-between">
+                <span className={sectionLabel}>Menit · kelipatan 5</span>
+                {parsed && m % 5 !== 0 && (
+                  <span className="text-[11px] font-semibold tabular-nums text-amber-600">
+                    menit kini :{pad(m)} — ketik untuk presisi
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-6 gap-1" role="group" aria-label="Pilih menit" onKeyDown={gridKeys(6)}>
+                {MINUTES.map((n) => (
+                  <button key={n} type="button" onClick={() => apply(h, n)}
+                    aria-label={`Menit ${pad(n)}`} aria-pressed={parsed !== null && n === m}
+                    className={cellClass(parsed !== null && n === m)}>
+                    {pad(n)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
-          {/* Grid menit kelipatan 5 */}
-          <div className="mb-1.5 mt-3 flex items-baseline justify-between">
-            <span className={sectionLabel}>Menit · kelipatan 5</span>
-            {parsed && m % 5 !== 0 && (
-              <span className="text-[11px] font-semibold tabular-nums text-amber-600">
-                menit kini :{pad(m)} — ketik untuk presisi
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-6 gap-1" role="group" aria-label="Pilih menit" onKeyDown={gridKeys(6)}>
-            {MINUTES.map((n) => (
-              <button key={n} type="button" onClick={() => apply(h, n)}
-                aria-label={`Menit ${pad(n)}`} aria-pressed={parsed !== null && n === m}
-                className={cellClass(parsed !== null && n === m)}>
-                {pad(n)}
-              </button>
-            ))}
-          </div>
-
-          {/* Jam cepat + selesai */}
           <div className="mt-3 flex flex-wrap items-center gap-1 border-t border-rose-100/80 pt-3">
             <span className={`${sectionLabel} mr-1`}>Cepat</span>
             {QUICK_TIMES.map((t) => {
