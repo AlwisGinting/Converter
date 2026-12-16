@@ -22,6 +22,11 @@ export interface InterviewEntry {
   emailStatus: string;
   emailSentAt: string;
   emailError: string;
+  kehadiran: string;
+  hasil: string;
+  catatanHasil: string;
+  pengingat: string;
+  kelas: string;
 }
 
 async function currentEmail(): Promise<string | null> {
@@ -47,6 +52,11 @@ function sanitizeEntries(value: unknown): InterviewEntry[] {
       linkMeeting: isHttpUrl(str("linkMeeting")) ? str("linkMeeting").trim() : "",
       emailStatus: ["terkirim", "gagal"].includes(str("emailStatus")) ? str("emailStatus") : "",
       emailSentAt: str("emailSentAt"), emailError: str("emailError"),
+      kehadiran: ["Hadir", "Tidak hadir", "Izin"].includes(str("kehadiran")) ? str("kehadiran") : "Belum dicatat",
+      hasil: ["Lolos", "Perlu latihan lagi", "Tidak lolos"].includes(str("hasil")) ? str("hasil") : "Belum dinilai",
+      catatanHasil: typeof e.catatanHasil === "string" ? e.catatanHasil.slice(0, 1000) : "",
+      pengingat: ["1 jam sebelum", "3 jam sebelum", "1 hari sebelum"].includes(str("pengingat")) ? str("pengingat") : "Tidak ada",
+      kelas: str("kelas"),
     };
   }).filter((e) => e.nama.trim());
 }

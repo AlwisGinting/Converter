@@ -24,7 +24,12 @@ export default async function JadwalPublikPage({
     if (data) {
       found = true;
       title = data.title as string;
-      entries = (data.entries ?? []) as InterviewEntry[];
+      // Hanya field publik yang diteruskan ke halaman siswa; email, catatan
+      // hasil, dan status undangan tidak pernah ikut tampil.
+      entries = ((data.entries ?? []) as InterviewEntry[]).map((e) => ({
+        ...e, email: "", emailStatus: "", emailSentAt: "", emailError: "",
+        catatanHasil: "", hasil: "", kehadiran: "",
+      }));
       defaultMeetingLink = (data.default_meeting_link as string) ?? "";
     }
   }

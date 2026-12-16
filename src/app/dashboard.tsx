@@ -618,45 +618,32 @@ export default function Dashboard({
     <main className="app-shell bg-canvas text-ink">
       <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""}`} aria-label="Navigasi utama">
       <header className="border-b border-slate-200/80 bg-white">
-        <div className="flex w-full items-center justify-between gap-2 px-4 py-5">
-          <a className="flex items-center gap-3" href="#" aria-label="StarEd Studio beranda">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal text-white shadow-sm">
-              <Star size={22} strokeWidth={2.2} />
+        <div className="flex w-full items-center justify-between gap-2 px-3 py-3.5">
+          <button type="button" onClick={() => go("dashboard")} aria-label="StarEd Studio — ke Dashboard" title="StarEd Studio"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal text-white shadow-sm">
+            <Star size={22} strokeWidth={2.2} />
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="sidebar-account flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal/15 text-sm font-bold text-teal"
+              title={userEmail || "Memuat akun..."} aria-label={userEmail || "Akun"}>
+              {(userEmail || "?").trim().charAt(0).toUpperCase()}
             </span>
-            <span>
-              <span className="brand-text block text-base font-bold tracking-tight">StarEd Studio</span>
-              <span className="brand-text block text-xs text-muted">Converter Soal &amp; Bimbel</span>
-            </span>
-          </a>
-          <div className="flex items-center gap-3">
-            <div className="account-box max-w-[42vw] text-right sm:max-w-64">
-              <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-muted sm:block">
-                Akun aktif
-              </span>
-              <span className="block truncate text-[10px] font-medium text-ink sm:text-xs">
-                {userEmail || "Memuat akun..."}
-              </span>
-            </div>
             <button
               type="button"
               onClick={() => void logout()}
               disabled={isLoggingOut}
-              className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-muted transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60"
+              title="Logout"
+              aria-label="Logout"
+              className="flex shrink-0 items-center justify-center rounded-xl border border-slate-200 p-2.5 text-muted transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60"
             >
               {isLoggingOut ? (
                 <LoaderCircle className="animate-spin" size={15} />
               ) : (
                 <LogOut size={15} />
               )}
-              <span className="logout-label hidden sm:inline">{isLoggingOut ? "Keluar..." : "Logout"}</span>
             </button>
           </div>
         </div>
-        {authError && (
-          <p role="alert" className="w-full px-4 pb-3 text-xs text-rose-700">
-            {authError}
-          </p>
-        )}
       </header>
 
       <nav aria-label="Modul aplikasi" className="w-full space-y-4 px-3 pb-6 pt-4">
@@ -727,6 +714,36 @@ export default function Dashboard({
       </nav>
       </aside>
       <div className="app-content">
+      <header className="content-topbar">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal text-white shadow-sm">
+            <Star size={22} strokeWidth={2.2} />
+          </span>
+          <span className="min-w-0">
+            <span className="block whitespace-nowrap text-lg font-bold leading-tight tracking-tight">StarEd Studio</span>
+            <span className="hidden whitespace-nowrap text-xs text-muted sm:block">Converter Soal &amp; Bimbel Star Ed</span>
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="min-w-0 text-right">
+            <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-muted sm:block">Akun aktif</span>
+            <span className="block max-w-[38vw] truncate text-xs font-medium text-ink sm:max-w-72" title={userEmail || "Memuat akun..."}>
+              {userEmail || "Memuat akun..."}
+            </span>
+          </div>
+          <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal/15 text-sm font-bold text-teal sm:flex" aria-hidden="true">
+            {(userEmail || "?").trim().charAt(0).toUpperCase()}
+          </span>
+          <button type="button" onClick={() => void logout()} disabled={isLoggingOut}
+            className="flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-muted shadow-sm transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60">
+            {isLoggingOut ? <LoaderCircle className="animate-spin" size={15} /> : <LogOut size={15} />}
+            <span className="hidden sm:inline">{isLoggingOut ? "Keluar..." : "Logout"}</span>
+          </button>
+        </div>
+      </header>
+      {authError && (
+        <p role="alert" className="mx-4 mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 sm:mx-6 lg:mx-8">{authError}</p>
+      )}
       <div id="dashboard" className="w-full px-4 pb-10 pt-6 sm:px-6 lg:px-8">
         {view === "dashboard" && (<>
         <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">

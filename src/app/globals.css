@@ -29,12 +29,16 @@ html.dark input,html.dark select,html.dark textarea{background:rgba(10,20,36,.65
 .app-shell{min-height:100dvh;width:100%}
 .app-sidebar{display:flex;flex-direction:column}
 .app-content{min-width:0;width:100%}
+.content-topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.85rem 1rem;border-bottom:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.42);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%)}
+@media(min-width:640px){.content-topbar{padding-left:1.5rem;padding-right:1.5rem}}
+@media(min-width:1024px){.content-topbar{padding-left:2rem;padding-right:2rem}}
+html.dark .content-topbar{background:rgba(10,18,32,.5);border-bottom-color:rgba(160,200,255,.16)}
 @media(min-width:1024px){
   .app-shell{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start}
   .app-sidebar{position:sticky;top:0;height:100dvh;width:17.5rem;overflow-y:auto;overflow-x:hidden;transition:width .25s ease;border-right:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.38);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%)}
   html.dark .app-sidebar{background:rgba(10,18,32,.45);border-right-color:rgba(160,200,255,.16)}
   .app-sidebar.collapsed{width:4.9rem}
-  .app-sidebar.collapsed .nav-label,.app-sidebar.collapsed .brand-text,.app-sidebar.collapsed .account-box,.app-sidebar.collapsed .menu-search,.app-sidebar.collapsed .group-label,.app-sidebar.collapsed .role-chip,.app-sidebar.collapsed .logout-label{display:none!important}
+  .app-sidebar.collapsed .nav-label,.app-sidebar.collapsed .sidebar-account,.app-sidebar.collapsed .menu-search,.app-sidebar.collapsed .group-label,.app-sidebar.collapsed .role-chip,.app-sidebar.collapsed .logout-label{display:none!important}
   .app-sidebar.collapsed .nav-item{justify-content:center;padding-left:0;padding-right:0}
   .app-sidebar .nav-item{width:100%;justify-content:flex-start}
 }

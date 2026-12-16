@@ -16,6 +16,16 @@ export interface InterviewEntryLike {
   emailStatus?: string;
   emailSentAt?: string;
   emailError?: string;
+  /** Kehadiran saat wawancara: Belum dicatat | Hadir | Tidak hadir | Izin. */
+  kehadiran?: string;
+  /** Rekomendasi hasil: Belum dinilai | Lolos | Perlu latihan lagi | Tidak lolos. */
+  hasil?: string;
+  /** Catatan hasil wawancara (internal, tidak tampil di link publik). */
+  catatanHasil?: string;
+  /** Pengingat: Tidak ada | 1 jam sebelum | 3 jam sebelum | 1 hari sebelum. */
+  pengingat?: string;
+  /** Kelas/program siswa saat dijadwalkan. */
+  kelas?: string;
 }
 
 export function startTime(e: InterviewEntryLike): string {
