@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { generateFromWordTemplate, previewWordTemplate } from "@/lib/word-template";
-import { DRIVE_TARGET_EMAIL, getDriveAccountEmail, getDriveAuthMode, uploadExamOutputs } from "@/lib/google-drive";
+import { convertLegacyDocToDocx, generateFromWordTemplate, previewWordTemplate } from "@/lib/word-template";
+import { convertDocToDocxViaDrive, DRIVE_TARGET_EMAIL, getDriveAccountEmail, getDriveAuthMode, uploadExamOutputs } from "@/lib/google-drive";
 import { formatTanggal } from "@/lib/format-date";
 
 export const runtime = "nodejs";
@@ -25,17 +25,29 @@ export async function POST(request: Request): Promise<Response> {
     return NextResponse.json({ error: "Upload tidak valid." }, { status: 400 });
   }
   const file = form.get("template");
-  if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".docx")) {
-    return NextResponse.json({ error: "Upload file template Word (.docx)." }, { status: 400 });
+  if (!(file instanceof File) || !/\.docx?$/i.test(file.name)) {
+    return NextResponse.json({ error: "Upload file template Word (.docx atau .doc lama)." }, { status: 400 });
   }
   if (file.size > MAX_BYTES) {
     return NextResponse.json({ error: "File template maksimal 15 MB." }, { status: 400 });
   }
-  const buffer = Buffer.from(await file.arrayBuffer());
+  let buffer: Buffer = Buffer.from(await file.arrayBuffer());
+  let conversionNote: string | null = null;
+  if (/\.doc$/i.test(file.name)) {
+    // File .doc lama (biner Word 97-2003) dikonversi dulu menjadi .docx.
+    try {
+      if (getDriveAuthMode() === "not_configured") throw new Error("Drive belum terhubung");
+      buffer = await convertDocToDocxViaDrive(buffer, file.name);
+      conversionNote = "File .doc lama dikonversi menjadi .docx lewat Google Drive — header, footer, dan gambar template dipertahankan.";
+    } catch {
+      buffer = await convertLegacyDocToDocx(buffer);
+      conversionNote = "File .doc lama dikonversi dari teks header/footer-nya (Google Drive belum terhubung, jadi gambar/logo header tidak ikut). Untuk hasil persis aslinya, simpan ulang file sebagai .docx di Word lalu upload lagi, atau hubungkan Drive.";
+    }
+  }
   const action = String(form.get("action") ?? "preview");
   try {
     if (action === "preview") {
-      return NextResponse.json({ preview: previewWordTemplate(buffer), filename: file.name });
+      return NextResponse.json({ preview: previewWordTemplate(buffer), filename: file.name, note: conversionNote });
     }
     const judul = String(form.get("judul") ?? "").trim() || "Dokumen Soal";
     const tanggalRaw = String(form.get("tanggal") ?? "").trim();
@@ -69,7 +81,7 @@ export async function POST(request: Request): Promise<Response> {
       };
     }
     return NextResponse.json({
-      preview, drive,
+      preview, drive, note: conversionNote,
       filename: `${judul}.docx`,
       docxBase64: generated.toString("base64"),
     });

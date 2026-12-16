@@ -376,7 +376,7 @@ async function buildAndSaveExam({
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 120);
-  const fileBaseName = safeBaseName || "NusaDoc Exam";
+  const fileBaseName = safeBaseName || "StarEd Studio";
   const warnings: string[] = [];
   let links: DriveOutputLinks = { docxUrl: null, gdocsUrl: null, pdfUrl: null };
   const hasDriveOutput = outputOptions.exportDocx || outputOptions.exportPdf;

@@ -122,6 +122,6 @@ function sanitizeFilename(title: string): string {
       .replace(/[\/\\:*?"<>|\u0000-\u001f]/g, "")
       .replace(/[. ]+$/g, "")
       .trim()
-      .slice(0, 120) || "NusaDoc Exam"
+      .slice(0, 120) || "StarEd Studio"
   );
 }

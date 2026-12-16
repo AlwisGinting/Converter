@@ -35,7 +35,7 @@ export default async function JadwalPublikPage({
   return (
     <main className="min-h-screen bg-canvas px-5 py-10 text-ink sm:px-8">
       <div className="mx-auto max-w-4xl">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted">NusaDoc · Jadwal Wawancara</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">StarEd Studio · Jadwal Wawancara</p>
         {!found ? (
           <section className="mt-6 rounded-3xl border border-slate-200/80 bg-white p-7 shadow-card">
             <h1 className="text-xl font-bold">Link jadwal tidak ditemukan</h1>

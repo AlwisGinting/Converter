@@ -47,6 +47,7 @@ export default function WordTemplate() {
   const [downloadUrl, setDownloadUrl] = useState("");
   const [downloadName, setDownloadName] = useState("Dokumen Soal.docx");
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [driveStatus, setDriveStatus] = useState<{ email: string | null; targetConnected: boolean; targetEmail: string } | null>(null);
   const [form, setForm] = useState({ judul: "", mapel: "", kelas: "", sekolah: "", tanggal: "", isi: "" });
@@ -62,8 +63,9 @@ export default function WordTemplate() {
       fd.set("template", f); fd.set("action", action);
       if (action === "generate") for (const [k, v] of Object.entries(form)) fd.set(k, v);
       const res = await fetch("/api/word-template", { method: "POST", body: fd });
-      const data = await res.json() as { preview?: Preview; drive?: DriveInfo; docxBase64?: string; filename?: string; error?: string };
+      const data = await res.json() as { preview?: Preview; drive?: DriveInfo; docxBase64?: string; filename?: string; error?: string; note?: string | null };
       if (!res.ok || !data.preview) throw new Error(data.error || "Template gagal diproses.");
+      setNote(data.note ?? "");
       if (action === "preview") { setPreview(data.preview); setResult(null); setDrive(null); }
       else {
         setResult(data.preview); setDrive(data.drive ?? null);
@@ -82,7 +84,7 @@ export default function WordTemplate() {
       <div className="flex items-center gap-3"><FileCheck2 className="text-rose-500" size={20} />
         <h2 className="text-lg font-bold">Template Soal dari File Word</h2></div>
       <p className="mt-1 text-sm leading-6 text-muted">
-        Upload template .docx milikmu — <b>header dan footer aslinya tidak diubah sama sekali</b>. Isi placeholder
+        Upload template .docx atau .doc lama milikmu — <b>header dan footer aslinya tidak diubah sama sekali</b>. Isi placeholder
         {" "}<code>{"{judul}"}</code> <code>{"{mapel}"}</code> <code>{"{kelas}"}</code> <code>{"{tanggal}"}</code> <code>{"{sekolah}"}</code> <code>{"{isi}"}</code>{" "}
         di dokumen bila ingin posisi isian tertentu; tanpa placeholder, isi ditambahkan di badan dokumen. Hasil generate tampil di preview,
         bisa diunduh, dan otomatis tersimpan ke Google Drive desiyenipardede@gmail.com bila akun itu yang terhubung.
@@ -94,16 +96,17 @@ export default function WordTemplate() {
             : <><TriangleAlert size={14} className="mt-0.5 shrink-0" /> Drive tujuan {driveStatus.targetEmail} belum terhubung{driveStatus.email ? ` (yang terhubung: ${driveStatus.email})` : ""}. Hasil generate tetap bisa diunduh; untuk simpan otomatis, hubungkan OAuth Drive dengan akun {driveStatus.targetEmail} di Vercel lalu redeploy.</>}
         </p>
       )}
-      <input ref={fileRef} type="file" accept=".docx" className="sr-only" onChange={(e) => {
+      <input ref={fileRef} type="file" accept=".docx,.doc" className="sr-only" onChange={(e) => {
         const f = e.target.files?.[0]; e.target.value = "";
         if (f) { setFile(f); void send("preview", f); }
       }} />
       <button type="button" onClick={() => fileRef.current?.click()}
         className="mt-4 flex w-full flex-col items-center gap-2 rounded-3xl border-2 border-dashed border-rose-200 bg-rose-50/50 px-4 py-8 text-sm font-semibold text-rose-600 transition hover:bg-rose-50">
         <CloudUpload size={26} />
-        {file ? file.name : "Upload template Word (.docx)"}
+        {file ? file.name : "Upload template Word (.docx / .doc)"}
         <span className="text-xs font-medium text-muted">Header & footer dipertahankan persis seperti aslinya</span>
       </button>
+      {note && <p className="mt-3 rounded-2xl bg-sky-50 px-3 py-2.5 text-sm text-sky-800">{note}</p>}
       {error && <p role="alert" className="mt-3 rounded-2xl bg-rose-50 px-3 py-2.5 text-sm text-rose-700">{error}</p>}
       {preview && (
         <div className="mt-6 grid gap-6 lg:grid-cols-2">

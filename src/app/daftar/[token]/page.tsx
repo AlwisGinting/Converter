@@ -12,7 +12,7 @@ export default async function DaftarPage({ params }: { params: Promise<{ token: 
   return (
     <main className="min-h-screen bg-canvas px-5 py-10 text-ink sm:px-8">
       <div className="mx-auto max-w-2xl">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted">NusaDoc · Pendaftaran Star Ed</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">StarEd Studio · Pendaftaran Star Ed</p>
         <section className="mt-6 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
           {!found ? (
             <>

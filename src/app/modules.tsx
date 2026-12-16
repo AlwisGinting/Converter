@@ -1249,7 +1249,7 @@ export default function Modules({ histories, bank, setBank, previewResults, temp
 }) {
   const can = (menu: string) => view === menu && canAccessMenu(role, menu);
   return (
-    <div className="mx-auto mb-10 max-w-7xl space-y-6 px-5 sm:px-8">
+    <div className="mb-10 w-full space-y-6 px-4 sm:px-6 lg:px-8">
       {can("bank-soal") && <BankSoal bank={bank} setBank={setBank} previewResults={previewResults} />}
       {can("generator") && <GeneratorDokumen template={template} />}
       {can("paket-ujian") && <PaketUjian bank={bank} template={template} />}

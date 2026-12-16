@@ -42,6 +42,10 @@ import {
   Trophy,
   BookOpen,
   UserPlus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Palette,
+  Star,
 } from "lucide-react";
 import {
   FormEvent,
@@ -69,6 +73,8 @@ import { formatTanggal } from "@/lib/format-date";
 import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
+import { THEME_PRESETS, DEFAULT_THEME, applyTheme, readLocalTheme, type ThemeChoice } from "@/app/theme";
+import { loadSynced, saveSynced } from "@/lib/sync-client";
 
 type StepMessage = { type: "progress"; step: number; label: string };
 type HistoryDownloadFormat = "docx" | "pdf";
@@ -134,6 +140,22 @@ export default function Dashboard({
   const inputRef = useRef<HTMLInputElement>(null);
   const [dark, setDark] = useState(false);
   const [menuQuery, setMenuQuery] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(DEFAULT_THEME);
+  useEffect(() => {
+    try { setSidebarCollapsed(localStorage.getItem("stared-sidebar") === "collapsed"); } catch {}
+    const local = readLocalTheme();
+    if (local) { setThemeChoice(local); applyTheme(local); setDark(local.dark); }
+    void loadSynced<ThemeChoice>("tema", local).then((saved) => {
+      if (saved && saved.accent) { setThemeChoice(saved); applyTheme(saved); setDark(saved.dark); }
+    });
+  }, []);
+  const chooseTheme = (choice: ThemeChoice) => {
+    setThemeChoice(choice); applyTheme(choice); setDark(choice.dark); saveSynced("tema", choice);
+  };
+  const toggleSidebar = () => {
+    setSidebarCollapsed((v) => { try { localStorage.setItem("stared-sidebar", v ? "expanded" : "collapsed"); } catch {} return !v; });
+  };
   const [approveRoles, setApproveRoles] = useState<Record<string, "guru" | "staf">>({});
   const [view, setView] = useState("dashboard");
   const go = (next: string) => {
@@ -157,7 +179,7 @@ export default function Dashboard({
     if (template.title) setTitle(template.title);
   };
   useEffect(() => { setDark(document.documentElement.classList.contains("dark")); }, []);
-  const toggleTheme = () => { const next = !dark; setDark(next); document.documentElement.classList.toggle("dark", next); try { localStorage.setItem("converter-theme", next ? "dark" : "light"); } catch {} };
+  const toggleTheme = () => { const next = !dark; chooseTheme({ ...themeChoice, dark: next }); };
 
   useEffect(() => {
     let active = true;
@@ -593,20 +615,21 @@ export default function Dashboard({
     saveToGoogleDrive && (exportDocx || exportPdf);
 
   return (
-    <main className="min-h-screen bg-canvas text-ink">
+    <main className="app-shell bg-canvas text-ink">
+      <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""}`} aria-label="Navigasi utama">
       <header className="border-b border-slate-200/80 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-5 sm:px-8">
-          <a className="flex items-center gap-3" href="#" aria-label="NusaDoc beranda">
+        <div className="flex w-full items-center justify-between gap-2 px-4 py-5">
+          <a className="flex items-center gap-3" href="#" aria-label="StarEd Studio beranda">
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal text-white shadow-sm">
-              <FileCheck2 size={22} strokeWidth={2.2} />
+              <Star size={22} strokeWidth={2.2} />
             </span>
             <span>
-              <span className="block text-base font-bold tracking-tight">NusaDoc</span>
-              <span className="block text-xs text-muted">Exam Converter</span>
+              <span className="brand-text block text-base font-bold tracking-tight">StarEd Studio</span>
+              <span className="brand-text block text-xs text-muted">Converter Soal &amp; Bimbel</span>
             </span>
           </a>
           <div className="flex items-center gap-3">
-            <div className="max-w-[42vw] text-right sm:max-w-64">
+            <div className="account-box max-w-[42vw] text-right sm:max-w-64">
               <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-muted sm:block">
                 Akun aktif
               </span>
@@ -625,32 +648,37 @@ export default function Dashboard({
               ) : (
                 <LogOut size={15} />
               )}
-              <span className="hidden sm:inline">{isLoggingOut ? "Keluar..." : "Logout"}</span>
+              <span className="logout-label hidden sm:inline">{isLoggingOut ? "Keluar..." : "Logout"}</span>
             </button>
           </div>
         </div>
         {authError && (
-          <p role="alert" className="mx-auto max-w-7xl px-5 pb-3 text-xs text-rose-700 sm:px-8">
+          <p role="alert" className="w-full px-4 pb-3 text-xs text-rose-700">
             {authError}
           </p>
         )}
       </header>
 
-      <nav aria-label="Modul aplikasi" className="mx-auto max-w-7xl space-y-3 px-5 pt-5 sm:px-8">
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined}
-            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-sm ${view === "dashboard" ? "border-rose-300 bg-gradient-to-r from-rose-500 to-fuchsia-500 text-white" : "border-white/50 bg-white text-ink"}`}>
-            <LayoutDashboard size={15} /> Dashboard
+      <nav aria-label="Modul aplikasi" className="w-full space-y-4 px-3 pb-6 pt-4">
+        <div className="flex flex-col gap-2">
+          <button type="button" onClick={() => go("dashboard")} title="Dashboard" aria-current={view === "dashboard" ? "page" : undefined}
+            className={`nav-item flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-sm font-semibold shadow-sm ${view === "dashboard" ? "accent-gradient border-transparent text-white" : "border-white/50 bg-white text-ink"}`}>
+            <LayoutDashboard size={17} className="shrink-0" /> <span className="nav-label">Dashboard</span>
           </button>
-          <label className="relative min-w-52 flex-1 sm:max-w-xs">
+          <label className="menu-search relative w-full">
             <span className="sr-only">Cari menu</span>
             <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)} placeholder="Cari menu…"
-              className="w-full rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-ink shadow-sm outline-none focus:border-teal" />
+              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-ink shadow-sm outline-none focus:border-teal" />
           </label>
-          <span className="rounded-full bg-teal/10 px-3 py-1.5 text-xs font-bold text-teal">Peran: {ROLE_LABELS[role]}</span>
-          <button type="button" onClick={toggleTheme} aria-pressed={dark} className="ml-auto flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
-            {dark ? <Sun size={15} /> : <Moon size={15} />} {dark ? "Terang" : "Gelap"}
-          </button>
+          <span className="role-chip accent-soft accent-text rounded-full px-3 py-1.5 text-xs font-bold">Peran: {ROLE_LABELS[role]}</span>
+          <div className="flex gap-2">
+            <button type="button" onClick={toggleTheme} aria-pressed={dark} title={dark ? "Tema terang" : "Tema gelap"} className="nav-item flex flex-1 items-center gap-2.5 rounded-2xl border border-white/50 bg-white px-4 py-2.5 text-sm font-semibold text-ink shadow-sm">
+              {dark ? <Sun size={17} className="shrink-0" /> : <Moon size={17} className="shrink-0" />} <span className="nav-label">{dark ? "Terang" : "Gelap"}</span>
+            </button>
+            <button type="button" onClick={toggleSidebar} aria-pressed={sidebarCollapsed} title={sidebarCollapsed ? "Perluas menu" : "Ciutkan menu"} className="collapse-toggle flex items-center justify-center rounded-2xl border border-white/50 bg-white px-3 py-2.5 text-ink shadow-sm">
+              {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+          </div>
         </div>
         {[
           { group: "Akademik", items: [
@@ -684,38 +712,40 @@ export default function Dashboard({
             (!menuQuery.trim() || m.label.toLowerCase().includes(menuQuery.trim().toLowerCase())));
           if (visible.length === 0) return null;
           return (
-            <div key={group} className="flex flex-wrap items-center gap-2">
-              <span className="w-20 shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted">{group}</span>
+            <div key={group} className="nav-group flex flex-col gap-1.5">
+              <span className="group-label px-2 pt-1 text-[11px] font-bold uppercase tracking-widest text-muted">{group}</span>
               {visible.map((m) => (
-                <button key={m.href} type="button" onClick={() => go(m.href.slice(1))}
+                <button key={m.href} type="button" title={m.label} onClick={() => go(m.href.slice(1))}
                   aria-current={view === m.href.slice(1) ? "page" : undefined}
-                  className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-sm ${view === m.href.slice(1) ? "border-rose-300 bg-gradient-to-r from-rose-500 to-fuchsia-500 text-white" : "border-white/50 bg-white text-ink"}`}>
-                  <m.icon size={15} /> {m.label}
+                  className={`nav-item flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-sm font-semibold shadow-sm ${view === m.href.slice(1) ? "accent-gradient border-transparent text-white" : "border-white/50 bg-white text-ink"}`}>
+                  <m.icon size={17} className="shrink-0" /> <span className="nav-label">{m.label}</span>
                 </button>
               ))}
             </div>
           );
         })}
       </nav>
-      <div id="dashboard" className="mx-auto max-w-7xl px-5 pb-10 pt-9 sm:px-8 sm:pt-12">
+      </aside>
+      <div className="app-content">
+      <div id="dashboard" className="w-full px-4 pb-10 pt-6 sm:px-6 lg:px-8">
         {view === "dashboard" && (<>
         <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal/15 bg-white px-3 py-1.5 text-xs font-semibold text-teal">
               <Sparkles size={14} />
-              Dokumen ujian, siap distandardisasi
+              StarEd Studio · Bimbel Star Ed
             </div>
             <h1 className="max-w-3xl text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
-              Ubah soal dari berbagai format menjadi dokumen yang{" "}
-              <span className="text-teal">rapi dan siap dibagikan.</span>
+              Selamat datang di StarEd Studio —{" "}
+              <span className="text-teal">satu ruang kerja untuk soal, siswa, dan jadwal.</span>
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
-              Ekstrak soal dan rumus, pilih layout perusahaan, lalu simpan hasilnya ke Google Drive.
+              Konversi naskah soal menjadi dokumen rapi, kelola data siswa dan kelas, atur jadwal wawancara, dan pantau pembayaran SPP — semuanya dari dashboard ini.
             </p>
           </div>
           <div className="hidden items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-muted shadow-sm lg:flex">
             <FlaskConical className="text-teal" size={19} />
-            <span>Matematika · Fisika · Kimia</span>
+            <span>Converter Soal · Data Siswa · Jadwal · SPP</span>
           </div>
         </section>
 
@@ -1138,7 +1168,7 @@ export default function Dashboard({
         )}
       </div>
         {view === "template" && canAccessMenu(role, "template") && (
-        <div className="mx-auto mb-10 max-w-7xl space-y-6 px-5 sm:px-8">
+        <div className="mb-10 w-full space-y-6 px-4 sm:px-6 lg:px-8">
           <WordTemplate />
           <TemplateEditor
             templates={templates}
@@ -1151,7 +1181,7 @@ export default function Dashboard({
         )}
         <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} role={role} view={view} />
         {view === "riwayat" && canAccessMenu(role, "riwayat") && (
-          <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
+          <div className="mb-10 w-full px-4 sm:px-6 lg:px-8">
           <section id="riwayat" className="rounded-3xl scroll-mt-24 border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
             <div className="flex items-start justify-between">
               <div>
@@ -1219,7 +1249,7 @@ export default function Dashboard({
           </div>
         )}
         {view === "admin" && isAdmin && (
-          <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
+          <div className="mb-10 w-full px-4 sm:px-6 lg:px-8">
           {isAdmin && (
             <section id="admin" className="rounded-3xl border border-amber-200 bg-white p-5 shadow-card sm:p-6 scroll-mt-24">
               <div className="flex items-start justify-between gap-3">
@@ -1303,15 +1333,55 @@ export default function Dashboard({
           </div>
         )}
         {view === "pengaturan" && canAccessMenu(role, "pengaturan") && (
-        <section id="pengaturan" className="mx-auto mb-16 mt-2 max-w-7xl rounded-3xl border border-white/60 bg-white p-5 shadow-card sm:p-7">
+        <section id="pengaturan" className="mb-16 mt-2 w-full rounded-3xl border border-white/60 bg-white p-5 shadow-card sm:p-7">
           <div className="flex items-center gap-3"><Settings className="text-rose-500" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
           <div className="mt-5 grid gap-4 md:grid-cols-2">
             <div className="rounded-3xl bg-rose-50/60 p-4">
               <h3 className="text-sm font-bold">Tampilan</h3>
-              <p className="mt-1 text-sm leading-6 text-muted">Tema iOS glass lembut, terang atau gelap. Pilihan tersimpan di perangkat ini.</p>
+              <p className="mt-1 text-sm leading-6 text-muted">Tema iOS glass dengan nuansa yang mengikuti background pilihanmu. Atur preset dan warna custom di panel Aturan tema di bawah.</p>
               <button type="button" onClick={toggleTheme} className="mt-3 inline-flex items-center gap-2 rounded-full border border-rose-100 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
                 {dark ? <Sun size={15} /> : <Moon size={15} />} Ganti ke tema {dark ? "terang" : "gelap"}
               </button>
+            </div>
+            <div className="rounded-3xl bg-white/50 p-4 md:col-span-2">
+              <h3 className="flex items-center gap-2 text-sm font-bold"><Palette size={16} className="accent-text" /> Aturan tema &amp; background</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">Pilih preset nuansa tema, atau tentukan background sendiri — warna aksen, gradien, dan nuansa kaca akan menyesuaikan background pilihanmu. Tersimpan untuk akunmu dan tersinkron antar perangkat.</p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {THEME_PRESETS.map((preset) => (
+                  <button key={preset.id} type="button" onClick={() => chooseTheme(preset)} aria-pressed={themeChoice.preset === preset.id}
+                    className={`rounded-3xl border p-3 text-left shadow-sm transition ${themeChoice.preset === preset.id ? "accent-border ring-2 ring-offset-1" : "border-white/60"}`}
+                    style={{ background: `linear-gradient(150deg, ${preset.background}, ${preset.accent2}33)` }}>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-5 w-5 rounded-full shadow" style={{ background: preset.accent }} />
+                      <span className="h-5 w-5 rounded-full shadow" style={{ background: preset.accent2 }} />
+                      <span className="h-5 w-5 rounded-full border border-black/10 shadow" style={{ background: preset.background }} />
+                    </span>
+                    <span className={`mt-2 block text-sm font-bold ${preset.dark ? "text-white" : "text-slate-800"}`}>{preset.label}</span>
+                    <span className={`block text-xs leading-5 ${preset.dark ? "text-white/70" : "text-slate-500"}`}>{preset.description}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <label className="block"><span className="mb-1 block text-xs font-semibold text-muted">Background custom</span>
+                  <span className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2">
+                    <input type="color" value={themeChoice.background} aria-label="Warna background custom"
+                      onChange={(e) => chooseTheme({ ...themeChoice, preset: "custom", background: e.target.value })} className="h-8 w-10 cursor-pointer rounded-lg border-0 bg-transparent p-0" />
+                    <span className="text-xs font-semibold uppercase">{themeChoice.background}</span>
+                  </span></label>
+                <label className="block"><span className="mb-1 block text-xs font-semibold text-muted">Warna aksen</span>
+                  <span className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2">
+                    <input type="color" value={themeChoice.accent} aria-label="Warna aksen custom"
+                      onChange={(e) => chooseTheme({ ...themeChoice, preset: "custom", accent: e.target.value })} className="h-8 w-10 cursor-pointer rounded-lg border-0 bg-transparent p-0" />
+                    <span className="text-xs font-semibold uppercase">{themeChoice.accent}</span>
+                  </span></label>
+                <label className="block"><span className="mb-1 block text-xs font-semibold text-muted">Warna aksen kedua</span>
+                  <span className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2">
+                    <input type="color" value={themeChoice.accent2} aria-label="Warna aksen kedua custom"
+                      onChange={(e) => chooseTheme({ ...themeChoice, preset: "custom", accent2: e.target.value })} className="h-8 w-10 cursor-pointer rounded-lg border-0 bg-transparent p-0" />
+                    <span className="text-xs font-semibold uppercase">{themeChoice.accent2}</span>
+                  </span></label>
+              </div>
+              <p className="mt-3 text-xs text-muted">Tema aktif: <b>{THEME_PRESETS.find((t) => t.id === themeChoice.preset)?.label ?? "Custom"}</b> · mode {themeChoice.dark ? "gelap" : "terang"}. Untuk background gelap, aktifkan juga mode gelap agar teks tetap terbaca.</p>
             </div>
             <div className="rounded-3xl bg-fuchsia-50/60 p-4">
               <h3 className="text-sm font-bold">Akun & peran</h3>
@@ -1341,6 +1411,7 @@ export default function Dashboard({
           </div>
         </section>
         )}
+      </div>
     </main>
   );
 }

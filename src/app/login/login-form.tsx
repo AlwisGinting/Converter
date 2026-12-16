@@ -45,14 +45,14 @@ export default function LoginForm({ errorCode }: { errorCode: string | null }) {
             <FileCheck2 size={24} strokeWidth={2.2} />
           </span>
           <div>
-            <h1 className="text-lg font-bold tracking-tight">NusaDoc</h1>
-            <p className="text-sm text-muted">Exam Converter</p>
+            <h1 className="text-lg font-bold tracking-tight">StarEd Studio</h1>
+            <p className="text-sm text-muted">Converter Soal &amp; Bimbel Star Ed</p>
           </div>
         </div>
 
         <h2 className="text-2xl font-bold tracking-tight">Masuk ke workspace</h2>
         <p className="mt-2 text-sm leading-6 text-muted">
-          Gunakan akun Google yang telah diizinkan untuk mengakses dokumen ujian.
+          Gunakan akun Google yang telah diizinkan untuk masuk ke ruang kerja Star Ed.
         </p>
 
         {message && (

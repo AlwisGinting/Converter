@@ -18,7 +18,7 @@ export default async function MateriPublikPage({ params }: { params: Promise<{ t
   return (
     <main className="min-h-screen bg-canvas px-5 py-10 text-ink sm:px-8">
       <div className="mx-auto max-w-4xl">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted">NusaDoc · Materi &amp; Tugas Star Ed</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">StarEd Studio · Materi &amp; Tugas Star Ed</p>
         {!found ? (
           <section className="mt-6 rounded-3xl border border-slate-200/80 bg-white p-7 shadow-card">
             <h1 className="text-xl font-bold">Link materi tidak ditemukan</h1>

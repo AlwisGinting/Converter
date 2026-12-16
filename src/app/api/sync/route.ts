@@ -5,7 +5,7 @@ import { currentEmail, readBody, str } from "@/lib/star-ed-server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const KEYS = new Set(["bank-soal", "templates", "koreksi", "kunci-paket"]);
+const KEYS = new Set(["bank-soal", "templates", "koreksi", "kunci-paket", "tema"]);
 const MAX_BYTES = 2_000_000;
 
 export async function GET(request: Request): Promise<NextResponse> {

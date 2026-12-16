@@ -95,7 +95,7 @@ export async function POST(request: Request): Promise<Response> {
         .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
         .replace(/\s+/g, " ")
         .trim()
-        .slice(0, 120) || "NusaDoc Exam";
+        .slice(0, 120) || "StarEd Studio";
     const outputOptions: DriveOutputOptions = {
       exportDocx: value.outputFormats.docx,
       exportPdf: value.outputFormats.pdf,

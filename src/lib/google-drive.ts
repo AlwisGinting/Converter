@@ -304,7 +304,7 @@ function sanitizeDriveFileName(fileName: string): string {
       .replace(/[\/\\:*?"<>|\u0000-\u001f]/g, "")
       .replace(/[. ]+$/g, "")
       .trim()
-      .slice(0, 120) || "NusaDoc Exam"
+      .slice(0, 120) || "StarEd Studio"
   );
 }
 
@@ -386,4 +386,28 @@ async function readDriveStream(stream: Readable): Promise<Buffer> {
     }
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * Konversi file .doc lama menjadi .docx lewat Google Drive (upload sebagai
+ * Google Docs lalu ekspor .docx), supaya header/footer dan gambar template
+ * lama tetap utuh. File sementara di Drive langsung dihapus setelah ekspor.
+ */
+export async function convertDocToDocxViaDrive(buffer: Buffer, fileName: string): Promise<Buffer> {
+  const drive = getDriveClient();
+  const { data: created } = await drive.files.create({
+    requestBody: { name: fileName.replace(/\.doc$/i, ""), mimeType: "application/vnd.google-apps.document" },
+    media: { mimeType: "application/msword", body: Readable.from(buffer) },
+    fields: "id",
+  });
+  if (!created.id) throw new Error("Konversi .doc via Drive gagal.");
+  try {
+    const { data } = await drive.files.export(
+      { fileId: created.id, mimeType: DOCX_MIME },
+      { responseType: "stream" },
+    );
+    return await readDriveStream(data);
+  } finally {
+    await drive.files.delete({ fileId: created.id }).catch(() => {});
+  }
 }
