@@ -38,6 +38,10 @@ import {
   Users,
   ClipboardCheck,
   CalendarRange,
+  Wallet,
+  Trophy,
+  BookOpen,
+  UserPlus,
 } from "lucide-react";
 import {
   FormEvent,
@@ -625,6 +629,10 @@ export default function Dashboard({
           { href: "#pengumuman", label: "Pengumuman & Email", icon: Megaphone },
           { href: "#presensi", label: "Presensi", icon: ClipboardCheck },
           { href: "#jadwal-kelas", label: "Jadwal Kelas", icon: CalendarRange },
+          { href: "#spp", label: "Pembayaran SPP", icon: Wallet },
+          { href: "#tryout", label: "Try Out & Hasil", icon: Trophy },
+          { href: "#materi", label: "Materi & Tugas", icon: BookOpen },
+          { href: "#pendaftaran", label: "Pendaftaran Siswa", icon: UserPlus },
           { href: "#riwayat", label: "Riwayat", icon: History },
           ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
           { href: "#pengaturan", label: "Pengaturan", icon: Settings },
@@ -1226,7 +1234,7 @@ export default function Dashboard({
         <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} />
         <section id="pengaturan" className="mx-auto mb-16 mt-10 max-w-7xl rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24">
           <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
-          <p className="mt-2 text-sm leading-6 text-muted">Semua modul project besar sudah aktif: Dashboard, Converter Soal, Template, Bank Soal, Generator Dokumen, Paket Ujian, Laporan &amp; Analitik, Koreksi &amp; Nilai, Jadwal Wawancara, Data Siswa, Pengumuman, Presensi, Jadwal Kelas, Riwayat{isAdmin ? ", dan Admin" : ""}. Tema terang/gelap diatur lewat tombol tema di navigasi atas. Data Bank Soal, template, dan rekap nilai tersimpan di browser ini.</p>
+          <p className="mt-2 text-sm leading-6 text-muted">Semua modul project besar sudah aktif: Dashboard, Converter Soal, Template, Bank Soal, Generator Dokumen, Paket Ujian, Laporan &amp; Analitik, Koreksi &amp; Nilai, Jadwal Wawancara, Data Siswa, Pengumuman, Presensi, Jadwal Kelas, Pembayaran SPP, Try Out & Hasil, Materi & Tugas, Pendaftaran Siswa, Riwayat{isAdmin ? ", dan Admin" : ""}. Tema terang/gelap diatur lewat tombol tema di navigasi atas. Data Bank Soal, template, dan rekap nilai tersimpan di browser ini.</p>
           <button type="button" onClick={toggleTheme} className="mt-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
             {dark ? <Sun size={15} /> : <Moon size={15} />} Ganti ke tema {dark ? "terang" : "gelap"}
           </button>

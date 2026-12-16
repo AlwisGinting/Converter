@@ -10,7 +10,10 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     pathname === "/auth/callback" ||
     pathname.startsWith("/auth/callback/") ||
     pathname.startsWith("/jadwal/") ||
-    pathname.startsWith("/jadwal-kelas/")
+    pathname.startsWith("/jadwal-kelas/") ||
+    pathname.startsWith("/materi/") ||
+    pathname.startsWith("/daftar/") ||
+    pathname === "/api/daftar"
   ) {
     return NextResponse.next();
   }

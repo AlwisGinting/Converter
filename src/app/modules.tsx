@@ -9,6 +9,7 @@ import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import StarEd from "./star-ed";
 import { JadwalKelas, Presensi } from "./star-ed-schedule";
+import { MateriTugas, PembayaranSpp, PendaftaranSiswa, TryOutHasil } from "./star-ed-more";
 import { classTimeLabel, dayNameOf, sortClassEntries, type ClassEntry } from "@/lib/class-schedule";
 import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
@@ -228,6 +229,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
   ];
   const shortcuts = [
     ["Converter Soal", "#converter"], ["Template", "#template"], ["Bank Soal", "#bank-soal"],
+    ["Pembayaran SPP", "#spp"], ["Try Out & Hasil", "#tryout"], ["Materi & Tugas", "#materi"], ["Pendaftaran Siswa", "#pendaftaran"],
     ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
     ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
     ["Data Siswa & Kelas", "#data-siswa"], ["Pengumuman & Email", "#pengumuman"],
@@ -1028,6 +1030,10 @@ export default function Modules({ histories, bank, setBank, previewResults, temp
       <StarEd />
       <Presensi />
       <JadwalKelas />
+      <PembayaranSpp />
+      <TryOutHasil bank={bank} />
+      <MateriTugas />
+      <PendaftaranSiswa />
     </div>
   );
 }
