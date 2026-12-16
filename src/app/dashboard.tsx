@@ -46,6 +46,7 @@ import {
   PanelLeftOpen,
   Palette,
   Star,
+  NotebookPen,
 } from "lucide-react";
 import {
   FormEvent,
@@ -70,6 +71,7 @@ import { createClient } from "@/lib/supabase/client";
 import TemplateEditor, { useExamTemplates } from "@/app/template-editor";
 import WordTemplate from "@/app/word-template";
 import { formatTanggal } from "@/lib/format-date";
+import { NotesAlarmWatcher } from "@/app/notes";
 import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
@@ -839,6 +841,7 @@ export default function Dashboard({
             { href: "#riwayat", label: "Riwayat", icon: History },
             { href: "#analitik", label: "Laporan & Analitik", icon: BarChart3Icon },
             ...(isAdmin ? [{ href: "#admin", label: "Kelola User", icon: ShieldCheck }] : []),
+            { href: "#catatan", label: "Catatan & Alarm", icon: NotebookPen },
             { href: "#pengaturan", label: "Pengaturan", icon: Settings },
           ]},
         ].map(({ group, items }) => {
@@ -896,6 +899,7 @@ export default function Dashboard({
           </button>
         </div>
       </header>
+      <NotesAlarmWatcher />
       {authError && (
         <p role="alert" className="mx-4 mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 sm:mx-6 lg:mx-8">{authError}</p>
       )}

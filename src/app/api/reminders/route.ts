@@ -16,6 +16,8 @@ export async function GET(): Promise<NextResponse> {
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const month = today.slice(0, 7);
+  const tomorrowDate = new Date(now); tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrow = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, "0")}-${String(tomorrowDate.getDate()).padStart(2, "0")}`;
   const in3 = new Date(now); in3.setDate(in3.getDate() + 3);
   const in3Key = `${in3.getFullYear()}-${String(in3.getMonth() + 1).padStart(2, "0")}-${String(in3.getDate()).padStart(2, "0")}`;
   const dayName = dayNameOf(today);
@@ -31,6 +33,12 @@ export async function GET(): Promise<NextResponse> {
   const wawancaraHariIni = (interview.data ?? []).flatMap((b) =>
     ((b.entries ?? []) as Entry[])
       .filter((e) => s(e, "tanggal") === today && s(e, "status") !== "Tidak hadir")
+      .map((e) => ({ nama: s(e, "nama"), jam: s(e, "jamMulai") || s(e, "jam"), jamSelesai: s(e, "jamSelesai"), pewawancara: s(e, "pewawancara"), ruangan: s(e, "ruangan"), papan: b.title as string })))
+    .sort((a, b) => a.jam.localeCompare(b.jam));
+
+  const wawancaraBesok = (interview.data ?? []).flatMap((b) =>
+    ((b.entries ?? []) as Entry[])
+      .filter((e) => s(e, "tanggal") === tomorrow && s(e, "status") !== "Tidak hadir" && s(e, "status") !== "Selesai")
       .map((e) => ({ nama: s(e, "nama"), jam: s(e, "jamMulai") || s(e, "jam"), jamSelesai: s(e, "jamSelesai"), pewawancara: s(e, "pewawancara"), ruangan: s(e, "ruangan"), papan: b.title as string })))
     .sort((a, b) => a.jam.localeCompare(b.jam));
 
@@ -53,7 +61,7 @@ export async function GET(): Promise<NextResponse> {
 
   return NextResponse.json({
     today, dayName, month,
-    wawancaraHariIni, kelasHariIni, sppBelumLunas,
+    wawancaraHariIni, wawancaraBesok, tomorrow, kelasHariIni, sppBelumLunas,
     sppTotalSisa: sppBelumLunas.reduce((sum, r) => sum + r.sisa, 0),
     tugasMendekati,
     pendaftarBaru: registrations.data ?? [],

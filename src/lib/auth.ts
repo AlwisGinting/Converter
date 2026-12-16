@@ -41,13 +41,13 @@ export const MENU_ACCESS: Record<Exclude<UserRole, "admin">, string[]> = {
   guru: [
     "dashboard", "converter", "template", "bank-soal", "generator", "paket-ujian",
     "analitik", "koreksi", "tryout", "presensi", "jadwal-kelas",
-    "jadwal-wawancara", "materi", "riwayat", "pengaturan",
+    "jadwal-wawancara", "materi", "riwayat", "pengaturan", "catatan",
   ],
   staf: [
     "dashboard", "data-siswa", "spp", "pendaftaran", "pengumuman",
-    "jadwal-wawancara", "pengaturan",
+    "jadwal-wawancara", "pengaturan", "catatan",
   ],
-  user: ["dashboard", "pengaturan"],
+  user: ["dashboard", "pengaturan", "catatan"],
 };
 
 export function canAccessMenu(role: UserRole, menuId: string): boolean {

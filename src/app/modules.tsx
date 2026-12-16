@@ -2,7 +2,7 @@
 
 import {
   BarChart3, BookOpenCheck, ClipboardList, Database, Download, FilePlus2,
-  AlertTriangle, Bell, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Copy, GraduationCap, Layers, Mail, MessageCircle, Pencil, Plus, Search, Shuffle, Trash2, X,
+  AlertTriangle, Bell, CalendarClock, CalendarPlus, Printer, ClipboardCopy, ChevronLeft, ChevronRight, Copy, GraduationCap, Layers, Mail, MessageCircle, Pencil, Plus, Search, Shuffle, Trash2, X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
@@ -25,6 +25,7 @@ import { DateField, TimePicker } from "./ui-controls";
 import { formatTanggal } from "@/lib/format-date";
 import { printReport } from "@/lib/print-report";
 import type { Student } from "./star-ed";
+import Catatan, { NotesSummary } from "./notes";
 
 export interface BankQuestion {
   id: string;
@@ -239,6 +240,8 @@ function InterviewCalendar() {
 interface Reminders {
   today: string; dayName: string; month: string;
   wawancaraHariIni: Array<{ nama: string; jam: string; jamSelesai: string; pewawancara: string; ruangan: string }>;
+  wawancaraBesok?: Array<{ nama: string; jam: string; jamSelesai: string; pewawancara: string; ruangan: string }>;
+  tomorrow?: string;
   kelasHariIni: Array<{ kelas: string; mapel: string; pengajar: string; ruangan: string; jamMulai: string; jamSelesai: string }>;
   sppBelumLunas: Array<{ nama: string; kelas: string; sisa: number; status: string }>;
   sppTotalSisa: number;
@@ -290,6 +293,15 @@ function checkNotifications(data: Reminders, role: UserRole) {
       }
     }
   }
+  if (canAccessMenu(role, "jadwal-wawancara") && data.wawancaraBesok?.length) {
+    const key = `wawancara-h1:${data.tomorrow ?? ""}:${data.wawancaraBesok.map((e) => e.nama).join(",")}`;
+    if (!seenSet.has(key)) {
+      fresh.push(key);
+      notifyBrowser("Pengingat H-1 wawancara — Star Ed",
+        `Besok ada ${data.wawancaraBesok.length} wawancara: ${data.wawancaraBesok.slice(0, 4).map((e) => `${e.jam} ${e.nama}`).join(" · ")}`,
+        "jadwal-wawancara");
+    }
+  }
   if (fresh.length) {
     try {
       localStorage.setItem(NOTIFY_SEEN_KEY, JSON.stringify([...seen, ...fresh].slice(-200)));
@@ -329,6 +341,9 @@ function TodayReminders({ role }: { role: UserRole }) {
   if (canAccessMenu(role, "jadwal-wawancara") && data.wawancaraHariIni.length)
     blocks.push({ title: `Wawancara hari ini (${data.wawancaraHariIni.length})`, href: "#jadwal-wawancara",
       lines: data.wawancaraHariIni.slice(0, 5).map((e) => `${e.jam}${e.jamSelesai ? `–${e.jamSelesai}` : ""} · ${e.nama}${e.pewawancara ? ` · ${e.pewawancara}` : ""}${e.ruangan ? ` · ${e.ruangan}` : ""}`) });
+  if (canAccessMenu(role, "jadwal-wawancara") && data.wawancaraBesok?.length)
+    blocks.push({ title: `Wawancara besok / H-1 (${data.wawancaraBesok.length})`, href: "#jadwal-wawancara",
+      lines: data.wawancaraBesok.slice(0, 5).map((e) => `${e.jam}${e.jamSelesai ? `–${e.jamSelesai}` : ""} · ${e.nama}${e.pewawancara ? ` · ${e.pewawancara}` : ""}${e.ruangan ? ` · ${e.ruangan}` : ""}`) });
   if (canAccessMenu(role, "jadwal-kelas") && data.kelasHariIni.length)
     blocks.push({ title: `Kelas hari ${data.dayName} (${data.kelasHariIni.length} sesi)`, href: "#jadwal-kelas",
       lines: data.kelasHariIni.slice(0, 5).map((e) => `${e.jamMulai}${e.jamSelesai ? `–${e.jamSelesai}` : ""} · ${e.kelas}${e.mapel ? ` · ${e.mapel}` : ""}${e.pengajar ? ` · ${e.pengajar}` : ""}`) });
@@ -391,7 +406,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin, role 
     ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
     ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
     ["Data Siswa & Kelas", "#data-siswa"], ["Pengumuman & Email", "#pengumuman"],
-    ["Presensi", "#presensi"], ["Jadwal Kelas", "#jadwal-kelas"],
+    ["Presensi", "#presensi"], ["Jadwal Kelas", "#jadwal-kelas"], ["Catatan & Alarm", "#catatan"],
   ] as const).filter(([, href]) => canAccessMenu(role, href.slice(1)));
   return (
     <section aria-label="Ringkasan dashboard" className="mb-8 space-y-4">
@@ -411,6 +426,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin, role 
         ))}
       </div>
       <TodayReminders role={role} />
+      {canAccessMenu(role, "catatan") && <NotesSummary />}
       {(canAccessMenu(role, "jadwal-wawancara") || canAccessMenu(role, "jadwal-kelas")) && <InterviewCalendar />}
       {histories.length > 0 && (
         <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
@@ -960,7 +976,7 @@ function JadwalWawancara() {
   const [boards, setBoards] = useState<InterviewBoard[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [title, setTitle] = useState("Jadwal Wawancara Persiapan Ujian");
-  const emptyForm = { nama: "", tanggal: "", jamMulai: "", jamSelesai: "", pewawancara: "", ruangan: "", status: "Terjadwal", email: "", linkMeeting: "", kehadiran: "Belum dicatat", hasil: "Belum dinilai", catatanHasil: "", pengingat: "1 hari sebelum", kelas: "" };
+  const emptyForm = { nama: "", tanggal: "", jamMulai: "", jamSelesai: "", pewawancara: "", ruangan: "", status: "Terjadwal", email: "", linkMeeting: "", kehadiran: "Belum dicatat", hasil: "Belum dinilai", catatanHasil: "", pengingat: "1 hari sebelum", kelas: "", tindakLanjut: "Belum" };
   const [form, setForm] = useState(emptyForm);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -976,6 +992,7 @@ function JadwalWawancara() {
   const [waOpenedIds, setWaOpenedIds] = useState<Set<string>>(new Set());
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [dayFilter, setDayFilter] = useState("");
+  const [followUpOnly, setFollowUpOnly] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
   const [extraInterviewers, setExtraInterviewers] = useState<string[]>([]);
   const [newInterviewer, setNewInterviewer] = useState("");
@@ -998,11 +1015,21 @@ function JadwalWawancara() {
     const key = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return { from: key(monday), to: key(sunday) };
   }, []);
+  const needsFollowUp = (e: InterviewEntryLike) =>
+    (e.tindakLanjut ?? "Belum") === "Belum" && (
+      (e.status === "Selesai" && (!e.hasil || e.hasil === "Belum dinilai"))
+      || e.kehadiran === "Tidak hadir"
+      || e.status === "Tidak hadir"
+      || e.status === "Menunggu konfirmasi"
+      || e.hasil === "Perlu latihan lagi"
+      || (e.tanggal >= todayKey && e.status !== "Selesai" && e.emailStatus !== "terkirim" && isValidEmail(e.email ?? ""))
+    );
   const filteredEntries = useMemo(() => {
     if (!active) return [];
     const q = query.trim().toLowerCase();
     return sortEntries(active.entries.filter((e) =>
-      (!dayFilter || e.tanggal === dayFilter)
+      (!followUpOnly || needsFollowUp(e))
+      && (!dayFilter || e.tanggal === dayFilter)
       && (!statusFilter || e.status === statusFilter)
       && (!interviewerFilter || e.pewawancara === interviewerFilter)
       && (rangeFilter === "semua"
@@ -1010,7 +1037,7 @@ function JadwalWawancara() {
         || (rangeFilter === "minggu-ini" && e.tanggal >= weekRange.from && e.tanggal <= weekRange.to)
         || (rangeFilter === "mendatang" && e.tanggal >= todayKey))
       && (!q || [e.nama, e.pewawancara, e.ruangan, e.email ?? "", e.kelas ?? "", e.status].join(" ").toLowerCase().includes(q))));
-  }, [active, dayFilter, statusFilter, interviewerFilter, rangeFilter, query, todayKey, weekRange]);
+  }, [active, dayFilter, statusFilter, interviewerFilter, rangeFilter, query, todayKey, weekRange, followUpOnly]);
   const visibleGroups = useMemo(() => groupByDay(filteredEntries), [filteredEntries]);
   const stats = useMemo(() => {
     const list = active?.entries ?? [];
@@ -1020,8 +1047,14 @@ function JadwalWawancara() {
       terkonfirmasi: list.filter((e) => e.status === "Terkonfirmasi").length,
       selesai: list.filter((e) => e.status === "Selesai").length,
       belumUndangan: list.filter((e) => e.emailStatus !== "terkirim" && e.status !== "Selesai" && e.status !== "Tidak hadir").length,
+      mingguIni: list.filter((e) => e.tanggal >= weekRange.from && e.tanggal <= weekRange.to).length,
+      hadir: list.filter((e) => e.kehadiran === "Hadir").length,
+      tidakHadir: list.filter((e) => e.kehadiran === "Tidak hadir" || e.status === "Tidak hadir").length,
+      lolos: list.filter((e) => e.hasil === "Lolos").length,
+      perluLatihan: list.filter((e) => e.hasil === "Perlu latihan lagi").length,
+      tindakLanjut: list.filter((e) => needsFollowUp(e)).length,
     };
-  }, [active, todayKey]);
+  }, [active, todayKey, weekRange]);
   const upcomingSoon = useMemo(() => {
     const now = Date.now();
     return sortEntries((active?.entries ?? []).filter((e) => {
@@ -1090,7 +1123,7 @@ function JadwalWawancara() {
     pewawancara: form.pewawancara, ruangan: form.ruangan, status: form.status,
     email: form.email.trim(), linkMeeting: form.linkMeeting.trim(),
     kehadiran: form.kehadiran, hasil: form.hasil, catatanHasil: form.catatanHasil.trim(),
-    pengingat: form.pengingat, kelas: form.kelas,
+    pengingat: form.pengingat, kelas: form.kelas, tindakLanjut: form.tindakLanjut,
   };
   const draftConflicts = active && form.nama.trim() && form.tanggal && form.jamMulai
     ? findConflicts([...active.entries.filter((e) => e.id !== editingEntryId), draftEntry])
@@ -1213,7 +1246,7 @@ function JadwalWawancara() {
     email: e.email ?? "", linkMeeting: e.linkMeeting ?? "",
     kehadiran: e.kehadiran ?? "Belum dicatat", hasil: e.hasil ?? "Belum dinilai",
     catatanHasil: e.catatanHasil ?? "", pengingat: e.pengingat ?? "1 hari sebelum",
-    kelas: e.kelas ?? "",
+    kelas: e.kelas ?? "", tindakLanjut: e.tindakLanjut ?? "Belum",
   });
   const startEdit = (e: InterviewEntryLike) => {
     setEditingEntryId(e.id);
@@ -1281,6 +1314,37 @@ function JadwalWawancara() {
     downloadBlob(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//StarEd Studio//Jadwal Wawancara//ID", ...events, "END:VCALENDAR"].join("\r\n"),
       "agenda-wawancara-star-ed.ics", "text/calendar;charset=utf-8");
     setNotice("File kalender (.ics) diunduh — impor ke Google Calendar/HP untuk pengingat otomatis sesuai pilihan pengingat tiap agenda.");
+  };
+
+  const dailySummaryText = (tanggal: string) => {
+    const list = sortEntries((active?.entries ?? []).filter((e) => e.tanggal === tanggal));
+    const lines = [
+      `Ringkasan Wawancara — ${active?.title ?? "Star Ed"}`,
+      dateLabel(tanggal),
+      `Total ${list.length} siswa`,
+      "",
+      ...list.map((e, i) => `${i + 1}. ${timeRangeLabel(e)} WIB · ${e.nama}${e.kelas ? ` (${e.kelas})` : ""} · ${e.pewawancara || "Pewawancara belum diisi"} · ${meetingLinkOf(e, defaultMeeting) || e.ruangan || "Ruangan belum diisi"} · ${e.status}`),
+      "",
+      publicLink ? `Jadwal publik: ${publicLink}` : "",
+    ].filter(Boolean);
+    return lines.join("\n");
+  };
+  const copyDailySummary = (tanggal: string) => {
+    void navigator.clipboard?.writeText(dailySummaryText(tanggal));
+    setNotice(`Ringkasan wawancara ${dateLabel(tanggal)} disalin — siap ditempel ke WhatsApp grup.`);
+  };
+  const printAgenda = () => {
+    const ok = printReport({
+      title: `Agenda Wawancara — ${active?.title ?? "Star Ed"}`,
+      subtitle: `${filteredEntries.length} agenda${dayFilter ? ` · ${dateLabel(dayFilter)}` : ""} · dicetak dari StarEd Studio`,
+      headers: ["Tanggal", "Jam (WIB)", "Nama siswa", "Kelas", "Pewawancara", "Ruangan / Link", "Status", "Kehadiran", "Hasil"],
+      rows: filteredEntries.map((e) => [
+        dateLabel(e.tanggal), timeRangeLabel(e), e.nama, e.kelas ?? "", e.pewawancara,
+        meetingLinkOf(e, defaultMeeting) || e.ruangan, e.status, e.kehadiran ?? "", e.hasil ?? "",
+      ]),
+      footer: `Total ${filteredEntries.length} agenda · ${stats.hadir} hadir · ${stats.lolos} lolos · ${stats.tindakLanjut} perlu tindak lanjut`,
+    });
+    if (!ok) setError("Popup cetak diblokir browser — izinkan popup untuk situs ini lalu coba lagi.");
   };
 
   return (
@@ -1425,6 +1489,10 @@ function JadwalWawancara() {
           <select className={inputClass} value={form.pengingat} onChange={(e) => setForm({ ...form, pengingat: e.target.value })}>
             <option>Tidak ada</option><option>1 jam sebelum</option><option>3 jam sebelum</option><option>1 hari sebelum</option>
           </select></label>
+        <label><span className={labelClass}>Tindak lanjut</span>
+          <select className={inputClass} value={form.tindakLanjut} onChange={(e) => setForm({ ...form, tindakLanjut: e.target.value })}>
+            <option value="Belum">Belum ditindaklanjuti</option><option value="Sudah">Sudah ditindaklanjuti</option><option value="Tidak perlu">Tidak perlu</option>
+          </select></label>
         <label className="sm:col-span-2 lg:col-span-4"><span className={labelClass}>Catatan hasil wawancara (internal, tidak tampil di link publik)</span>
           <textarea className={inputClass} rows={2} value={form.catatanHasil}
             onChange={(e) => setForm({ ...form, catatanHasil: e.target.value })}
@@ -1453,6 +1521,9 @@ function JadwalWawancara() {
               [`${stats.total} total`, ""], [`${stats.hariIni} hari ini`, "hari-ini"],
               [`${stats.terkonfirmasi} terkonfirmasi`, ""], [`${stats.selesai} selesai`, ""],
               [`${stats.belumUndangan} belum terkirim undangan`, ""],
+              [`${stats.mingguIni} minggu ini`, "minggu-ini"],
+              [`${stats.hadir} hadir`, ""], [`${stats.lolos} lolos`, ""],
+              [`${stats.tindakLanjut} perlu tindak lanjut`, ""],
             ].map(([label, range]) => (
               <button key={label} type="button"
                 className="rounded-full bg-teal/10 px-2.5 py-1 text-[11px] font-bold text-teal"
@@ -1470,6 +1541,46 @@ function JadwalWawancara() {
               Pengingat 24 jam ke depan: {upcomingSoon.map((e) => `${e.nama} (${e.tanggal === todayKey ? "hari ini" : dateLabel(e.tanggal)}, ${timeRangeLabel(e)})`).join(" · ")}
             </p>
           )}
+
+          <div className="mt-3 grid gap-3 rounded-3xl border border-teal/25 bg-teal/5 p-4 lg:grid-cols-3">
+            <div>
+              <p className="text-xs font-bold text-teal">Statistik wawancara</p>
+              <ul className="mt-1.5 space-y-1 text-xs text-muted">
+                <li>Total agenda: <b className="text-ink">{stats.total}</b> · minggu ini {stats.mingguIni} · hari ini {stats.hariIni}</li>
+                <li>Kehadiran: {stats.hadir} hadir · {stats.tidakHadir} tidak hadir{stats.hadir + stats.tidakHadir > 0 ? ` (${Math.round((stats.hadir / (stats.hadir + stats.tidakHadir)) * 100)}% hadir)` : ""}</li>
+                <li>Hasil: {stats.lolos} lolos · {stats.perluLatihan} perlu latihan lagi · {stats.selesai} selesai</li>
+                <li>Per pewawancara: {interviewers.length ? interviewers.map((n) => `${n} (${active.entries.filter((e) => e.pewawancara === n).length})`).join(" · ") : "belum ada"}</li>
+              </ul>
+            </div>
+            <div>
+              <p className="text-xs font-bold text-teal">Ringkasan harian</p>
+              <p className="mt-1 text-xs leading-5 text-muted">Salin ringkasan agenda satu hari untuk ditempel ke WhatsApp grup pewawancara.</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button type="button" className={ghostClass} onClick={() => copyDailySummary(todayKey)}>
+                  <ClipboardCopy size={13} /> Salin ringkasan hari ini</button>
+                <button type="button" className={ghostClass} onClick={() => {
+                  const d = new Date(); d.setDate(d.getDate() + 1);
+                  copyDailySummary(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+                }}><ClipboardCopy size={13} /> Salin ringkasan besok</button>
+                {dayFilter && dayFilter !== todayKey && (
+                  <button type="button" className={ghostClass} onClick={() => copyDailySummary(dayFilter)}>
+                    <ClipboardCopy size={13} /> Salin {dateLabel(dayFilter)}</button>
+                )}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-bold text-teal">Tindak lanjut hasil</p>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                {stats.tindakLanjut > 0
+                  ? `${stats.tindakLanjut} agenda perlu ditindaklanjuti: selesai belum dinilai, tidak hadir, menunggu konfirmasi, perlu latihan lagi, atau undangan belum terkirim.`
+                  : "Semua agenda sudah ditindaklanjuti. Bagus!"}
+              </p>
+              <button type="button" aria-pressed={followUpOnly} onClick={() => setFollowUpOnly((v) => !v)}
+                className={`mt-2 ${followUpOnly ? btnClass : ghostClass}`}>
+                {followUpOnly ? "Menampilkan tindak lanjut saja" : "Lihat yang perlu tindak lanjut"}
+              </button>
+            </div>
+          </div>
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <label className="relative min-w-52 flex-1">
               <span className={labelClass}>Cari agenda</span>
@@ -1496,9 +1607,9 @@ function JadwalWawancara() {
               </select></label>
             <label><span className={labelClass}>Lihat tanggal</span>
               <DateField className="w-52" value={dayFilter} onChange={setDayFilter} label="Lihat tanggal" /></label>
-            {(query || statusFilter || interviewerFilter || dayFilter || rangeFilter !== "semua") && (
+            {(query || statusFilter || interviewerFilter || dayFilter || rangeFilter !== "semua" || followUpOnly) && (
               <button type="button" className={ghostClass} onClick={() => {
-                setQuery(""); setStatusFilter(""); setInterviewerFilter(""); setDayFilter(""); setRangeFilter("semua");
+                setQuery(""); setStatusFilter(""); setInterviewerFilter(""); setDayFilter(""); setRangeFilter("semua"); setFollowUpOnly(false);
               }}>Reset filter</button>
             )}
           </div>
@@ -1528,6 +1639,8 @@ function JadwalWawancara() {
                 onClick={() => void sendInvites(active.entries.filter((e) => e.tanggal === dayFilter).map((e) => e.id))}>
                 <Mail size={14} /> Kirim undangan tanggal ini</button>
             )}
+            <button type="button" className={ghostClass} disabled={filteredEntries.length === 0} onClick={printAgenda}>
+              <Printer size={14} /> Cetak agenda</button>
             <button type="button" className={ghostClass} disabled={filteredEntries.length === 0} onClick={exportCsv}>
               <Download size={14} /> Ekspor CSV</button>
             <button type="button" className={ghostClass} disabled={filteredEntries.length === 0} onClick={exportIcs}>
@@ -1636,13 +1749,19 @@ function JadwalWawancara() {
                           )}
                           {e.pengingat && e.pengingat !== "Tidak ada" && <span> · Pengingat {e.pengingat}</span>}
                         </span>
-                        {(e.kehadiran && e.kehadiran !== "Belum dicatat") || (e.hasil && e.hasil !== "Belum dinilai") || e.catatanHasil ? (
+                        {(e.kehadiran && e.kehadiran !== "Belum dicatat") || (e.hasil && e.hasil !== "Belum dinilai") || e.catatanHasil || needsFollowUp(e) || e.tindakLanjut === "Sudah" ? (
                           <span className="mt-1 block text-xs">
                             {e.kehadiran && e.kehadiran !== "Belum dicatat" && (
                               <span className={`mr-1.5 rounded-full px-2 py-0.5 font-bold ${e.kehadiran === "Hadir" ? "bg-teal/15 text-teal" : "bg-rose-100 text-rose-700"}`}>{e.kehadiran}</span>
                             )}
                             {e.hasil && e.hasil !== "Belum dinilai" && (
                               <span className="mr-1.5 rounded-full bg-violet-100 px-2 py-0.5 font-bold text-violet-700">{e.hasil}</span>
+                            )}
+                            {(e.tindakLanjut ?? "Belum") === "Belum" && needsFollowUp(e) && (
+                              <span className="mr-1.5 rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">Perlu tindak lanjut</span>
+                            )}
+                            {e.tindakLanjut === "Sudah" && (
+                              <span className="mr-1.5 rounded-full bg-teal/15 px-2 py-0.5 font-bold text-teal">Sudah ditindaklanjuti</span>
                             )}
                             {e.catatanHasil && <span className="text-muted">{e.catatanHasil}</span>}
                           </span>
@@ -1671,6 +1790,22 @@ function JadwalWawancara() {
                             status: ev.target.value === "Hadir" ? "Selesai" : ev.target.value === "Tidak hadir" ? "Tidak hadir" : e.status,
                           })}>
                           <option>Belum dicatat</option><option>Hadir</option><option>Tidak hadir</option><option>Izin</option>
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1 text-[11px] font-semibold text-muted">Hasil
+                        <select aria-label={`Hasil ${e.nama}`}
+                          className="rounded-full border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-ink"
+                          value={e.hasil ?? "Belum dinilai"}
+                          onChange={(ev) => quickUpdate(e, { hasil: ev.target.value })}>
+                          <option>Belum dinilai</option><option>Lolos</option><option>Perlu latihan lagi</option><option>Tidak lolos</option>
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1 text-[11px] font-semibold text-muted">Tindak lanjut
+                        <select aria-label={`Tindak lanjut ${e.nama}`}
+                          className="rounded-full border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-ink"
+                          value={e.tindakLanjut ?? "Belum"}
+                          onChange={(ev) => quickUpdate(e, { tindakLanjut: ev.target.value })}>
+                          <option value="Belum">Belum</option><option value="Sudah">Sudah</option><option value="Tidak perlu">Tidak perlu</option>
                         </select>
                       </label>
                       <button type="button" className={ghostClass} disabled={busy} onClick={() => startEdit(e)}>
@@ -1726,6 +1861,7 @@ export default function Modules({ histories, bank, setBank, previewResults, temp
       {can("tryout") && <TryOutHasil bank={bank} />}
       {can("materi") && <MateriTugas />}
       {can("pendaftaran") && <PendaftaranSiswa />}
+      {can("catatan") && <Catatan />}
     </div>
   );
 }

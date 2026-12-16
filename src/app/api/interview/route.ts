@@ -27,6 +27,7 @@ export interface InterviewEntry {
   catatanHasil: string;
   pengingat: string;
   kelas: string;
+  tindakLanjut: string;
 }
 
 async function currentEmail(): Promise<string | null> {
@@ -57,6 +58,7 @@ function sanitizeEntries(value: unknown): InterviewEntry[] {
       catatanHasil: typeof e.catatanHasil === "string" ? e.catatanHasil.slice(0, 1000) : "",
       pengingat: ["1 jam sebelum", "3 jam sebelum", "1 hari sebelum"].includes(str("pengingat")) ? str("pengingat") : "Tidak ada",
       kelas: str("kelas"),
+      tindakLanjut: ["Sudah", "Tidak perlu"].includes(str("tindakLanjut")) ? str("tindakLanjut") : "Belum",
     };
   }).filter((e) => e.nama.trim());
 }

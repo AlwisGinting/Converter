@@ -6,7 +6,7 @@ import { normalizeProfile } from "@/lib/profile";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const KEYS = new Set(["bank-soal", "templates", "koreksi", "kunci-paket", "tema", "profil"]);
+const KEYS = new Set(["bank-soal", "templates", "koreksi", "kunci-paket", "tema", "profil", "catatan"]);
 const MAX_BYTES = 2_000_000;
 
 export async function GET(request: Request): Promise<NextResponse> {

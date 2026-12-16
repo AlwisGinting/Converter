@@ -26,6 +26,8 @@ export interface InterviewEntryLike {
   pengingat?: string;
   /** Kelas/program siswa saat dijadwalkan. */
   kelas?: string;
+  /** Tindak lanjut hasil: Belum | Sudah | Tidak perlu. */
+  tindakLanjut?: string;
 }
 
 export function startTime(e: InterviewEntryLike): string {
