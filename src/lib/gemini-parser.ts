@@ -20,12 +20,37 @@ Pertahankan makna dan urutan soal. Jangan mengarang isi yang tidak terbaca.
 const pageBatchSize = 2;
 const maxConcurrentBatches = 4;
 const maxPdfPages = 24;
-const requestTimeoutMs = 18_000;
+const requestTimeoutMs = 32_000;
+const fallbackRequestTimeoutMs = 16_000;
 const discoveryTimeoutMs = 5_000;
 const totalExtractionBudgetMs = 50_000;
 const maxModelsPerBatch = 3;
 const modelListCacheTtlMs = 10 * 60 * 1000;
 const maxTextInputLength = 80_000;
+// Model yang masih tersedia untuk pengguna baru (Des 2026). Model 2.5-flash/pro
+// dan 2.0 sudah deprecated/dimatikan dan mengembalikan 404 untuk user baru,
+// jadi jangan pernah dicoba lagi sebagai fallback.
+const preferredModels = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
+];
+const deprecatedModelReplacements: Record<string, string> = {
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+  "gemini-2.0-flash": "gemini-3.5-flash-lite",
+  "gemini-2.0-flash-lite": "gemini-3.1-flash-lite",
+  "gemini-3.5-flash": "gemini-3.6-flash",
+  "gemini-3.7-flash": "gemini-3.8-flash",
+};
+function resolveModelName(model: string): string {
+  const normalized = model.replace(/^models\//, "").trim().toLowerCase();
+  return deprecatedModelReplacements[normalized] ?? normalized;
+}
+function isUnavailableModel(name: string): boolean {
+  return /^(gemini-2\.5-(flash|pro)|gemini-2\.0-|gemini-3\.5-flash$|gemini-3\.7-flash$|gemini-4-argon)/.test(name);
+}
 
 type GeminiInput =
   | {
@@ -632,6 +657,7 @@ function isEligibleModel(model: Model): boolean {
   const supportedActions = model.supportedActions ?? [];
   return (
     name.includes("gemini") &&
+    !isUnavailableModel(name) &&
     (name.includes("flash") || name.includes("pro")) &&
     !/(audio|live|tts|image|vision|embedding|robotics|exp)/i.test(name) &&
     supportedActions.some((action) => action.toLowerCase() === "generatecontent")
@@ -650,14 +676,14 @@ function compareFlashPriority(first: Model, second: Model): number {
 }
 
 function getFlashPriority(name: string): number {
-  if (/^gemini-3\.5-flash-lite(?:-\d{3})?$/.test(name)) return 0;
-  if (/^gemini-2\.5-flash-lite(?:-\d{3})?$/.test(name)) return 1;
-  if (/^gemini-2\.5-flash(?:-\d{3})?$/.test(name)) return 2;
-  if (/^gemini-3\.8-flash(?:-\d{3})?$/.test(name)) return 3;
-  if (/^gemini-3\.0-flash(?:-\d{3})?$/.test(name)) return 4;
-  if (name === "gemini-flash-latest") return 5;
-  if (/^gemini-2\.0-flash(?:-\d{3})?$/.test(name)) return 6;
-  return 7;
+  const preferredIndex = preferredModels.findIndex(
+    (model) => name === model || name.startsWith(`${model}-`),
+  );
+  if (preferredIndex >= 0) return preferredIndex;
+  if (name === "gemini-flash-latest") return preferredModels.length;
+  // 2.5-flash-lite hanya untuk user lama; taruh paling belakang.
+  if (/^gemini-2\.5-flash-lite(?:-\d{3})?$/.test(name)) return preferredModels.length + 2;
+  return preferredModels.length + 1;
 }
 
 function compareModelRecency(first: Model, second: Model): number {
@@ -694,15 +720,21 @@ async function generateWithFallback(
   deadline: number,
   apiKey: string,
 ): Promise<ParsedExam> {
-  const primaryModel = process.env.GEMINI_MODEL?.trim();
+  const primaryModel = process.env.GEMINI_MODEL?.trim() ? resolveModelName(process.env.GEMINI_MODEL) : undefined;
   const attemptedModels: string[] = [];
   let lastError: unknown = new Error("No Gemini model request completed.");
   let sawModelNotFound = false;
   const attemptModel = async (model: string): Promise<ParsedExam | undefined> => {
     if (Date.now() >= deadline) return undefined;
     attemptedModels.push(model);
+    // Percobaan pertama diberi waktu lebih panjang (ekstraksi PDF 2 halaman
+    // sering >18 detik); fallback dibatasi agar total tetap dalam anggaran.
+    const attemptDeadline = Math.min(
+      deadline,
+      Date.now() + (attemptedModels.length === 1 ? requestTimeoutMs : fallbackRequestTimeoutMs),
+    );
     try {
-      return await requestAndParseModel(ai, model, input, deadline);
+      return await requestAndParseModel(ai, model, input, attemptDeadline);
     } catch (error) {
       lastError = error;
       if (getGeminiStatus(error) === 404) sawModelNotFound = true;
@@ -716,26 +748,10 @@ async function generateWithFallback(
     if (result) return result;
   }
 
-  let availableModels: string[] = [];
-  let modelListLoaded = false;
-  try {
-    availableModels = await getAvailableModelNames(ai, apiKey, deadline);
-    modelListLoaded = true;
-  } catch (error) {
-    lastError = error;
-  }
-  const models = [
-    ...new Set([...(primaryModel ? [primaryModel] : []), ...availableModels]),
-  ]
-    .filter((model) => !attemptedModels.includes(model))
-    .slice(0, maxModelsPerBatch - attemptedModels.length);
-  if (models.length === 0 && attemptedModels.length === 0 && modelListLoaded) {
-    lastError = new Error(
-      "Tidak ditemukan model Gemini yang mendukung generateContent untuk API key ini.",
-    );
-  }
-
-  for (const model of models) {
+  // Fallback statis dulu: discovery memakan hingga 5 detik dari anggaran dan
+  // daftar model Google masih memuat model deprecated yang 404 untuk user baru.
+  for (const model of preferredModels) {
+    if (attemptedModels.includes(model) || attemptedModels.length >= maxModelsPerBatch) continue;
     const result = await attemptModel(model);
     if (result) return result;
   }
