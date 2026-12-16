@@ -245,6 +245,18 @@ export function getDriveClient(): drive_v3.Drive {
   return google.drive({ version: "v3", auth });
 }
 
+export const DRIVE_TARGET_EMAIL = "desiyenipardede@gmail.com";
+
+/** Email akun Google yang benar-benar terhubung ke Drive (null bila belum terhubung/gagal). */
+export async function getDriveAccountEmail(): Promise<string | null> {
+  if (getDriveAuthMode() === "not_configured") return null;
+  try {
+    const drive = getDriveClient();
+    const { data } = await drive.about.get({ fields: "user(emailAddress,displayName)" });
+    return data.user?.emailAddress?.toLowerCase() ?? null;
+  } catch { return null; }
+}
+
 export function getDriveAuthMode(): DriveAuthMode {
   if (
     process.env.GOOGLE_CLIENT_ID &&

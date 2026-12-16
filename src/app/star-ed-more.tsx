@@ -1,4 +1,5 @@
 "use client";
+import { DateField } from "./ui-controls";
 
 import {
   BookOpen, Copy, Download, Link2, MessageCircle, Pencil, Plus, RefreshCw,
@@ -272,7 +273,7 @@ export function PembayaranSpp() {
                       <label className="block"><span className={labelClass}>Dibayar</span>
                         <input type="number" min="0" className={inputClass} value={editForm.dibayar} onChange={(e) => setEditForm({ ...editForm, dibayar: e.target.value })} /></label>
                       <label className="block"><span className={labelClass}>Tanggal bayar</span>
-                        <input type="date" className={inputClass} value={editForm.tanggal_bayar} onChange={(e) => setEditForm({ ...editForm, tanggal_bayar: e.target.value })} /></label>
+                        <DateField value={editForm.tanggal_bayar} onChange={(v) => setEditForm({ ...editForm, tanggal_bayar: v })} /></label>
                       <label className="block"><span className={labelClass}>Metode</span>
                         <select className={inputClass} value={editForm.metode} onChange={(e) => setEditForm({ ...editForm, metode: e.target.value })}>
                           {["Transfer", "Tunai", "QRIS", "E-wallet", "Lainnya"].map((m) => <option key={m}>{m}</option>)}
@@ -431,7 +432,7 @@ export function TryOutHasil({ bank }: { bank: BankQuestion[] }) {
         <label className="block"><span className={labelClass}>Program</span>
           <input className={inputClass} value={form.program} onChange={(e) => setForm({ ...form, program: e.target.value })} placeholder="Intensif UTBK" /></label>
         <label className="block"><span className={labelClass}>Tanggal</span>
-          <input type="date" className={inputClass} value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })} /></label>
+          <DateField value={form.tanggal} onChange={(v) => setForm({ ...form, tanggal: v })} /></label>
         <label className="block"><span className={labelClass}>Sumber soal</span>
           <select className={inputClass} value={form.sumber} onChange={(e) => setForm({ ...form, sumber: e.target.value })}>
             {["Bank Soal", "Paket Ujian", "Lainnya"].map((s) => <option key={s}>{s}</option>)}
@@ -645,10 +646,10 @@ export function MateriTugas() {
             <label className="block sm:col-span-2"><span className={labelClass}>Link file / Drive / video</span>
               <input className={inputClass} value={entryForm.url} onChange={(e) => setEntryForm({ ...entryForm, url: e.target.value })} placeholder="https://drive.google.com/..." /></label>
             <label className="block"><span className={labelClass}>Tanggal</span>
-              <input type="date" className={inputClass} value={entryForm.tanggal} onChange={(e) => setEntryForm({ ...entryForm, tanggal: e.target.value })} /></label>
+              <DateField value={entryForm.tanggal} onChange={(v) => setEntryForm({ ...entryForm, tanggal: v })} /></label>
             {entryForm.type === "Tugas" && (
               <label className="block"><span className={labelClass}>Tenggat tugas</span>
-                <input type="date" className={inputClass} value={entryForm.tenggat} onChange={(e) => setEntryForm({ ...entryForm, tenggat: e.target.value })} /></label>
+                <DateField value={entryForm.tenggat} onChange={(v) => setEntryForm({ ...entryForm, tenggat: v })} /></label>
             )}
             <label className="block sm:col-span-2 lg:col-span-3"><span className={labelClass}>Deskripsi / instruksi</span>
               <textarea className={inputClass} rows={3} value={entryForm.description} onChange={(e) => setEntryForm({ ...entryForm, description: e.target.value })} placeholder="Baca halaman 1-10, kerjakan latihan 3 nomor 1-5." /></label>

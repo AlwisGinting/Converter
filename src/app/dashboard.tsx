@@ -64,6 +64,8 @@ import type {
 } from "@/lib/types";
 import { createClient } from "@/lib/supabase/client";
 import TemplateEditor, { useExamTemplates } from "@/app/template-editor";
+import WordTemplate from "@/app/word-template";
+import { formatTanggal } from "@/lib/format-date";
 import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
@@ -133,6 +135,19 @@ export default function Dashboard({
   const [dark, setDark] = useState(false);
   const [menuQuery, setMenuQuery] = useState("");
   const [approveRoles, setApproveRoles] = useState<Record<string, "guru" | "staf">>({});
+  const [view, setView] = useState("dashboard");
+  const go = (next: string) => {
+    setView(next);
+    try { window.history.replaceState(null, "", `#${next}`); } catch {}
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  useEffect(() => {
+    const fromHash = window.location.hash.replace("#", "");
+    if (fromHash) setView(fromHash);
+    const onHash = () => setView(window.location.hash.replace("#", "") || "dashboard");
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const { templates, setTemplates, activeTemplate, setActiveTemplateId } = useExamTemplates();
   const { bank, setBank } = useQuestionBank();
   const applyTemplate = (template: ExamTemplateConfig) => {
@@ -623,9 +638,10 @@ export default function Dashboard({
 
       <nav aria-label="Modul aplikasi" className="mx-auto max-w-7xl space-y-3 px-5 pt-5 sm:px-8">
         <div className="flex flex-wrap items-center gap-2">
-          <a href="#dashboard" className="flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+          <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined}
+            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-sm ${view === "dashboard" ? "border-rose-300 bg-gradient-to-r from-rose-500 to-fuchsia-500 text-white" : "border-white/50 bg-white text-ink"}`}>
             <LayoutDashboard size={15} /> Dashboard
-          </a>
+          </button>
           <label className="relative min-w-52 flex-1 sm:max-w-xs">
             <span className="sr-only">Cari menu</span>
             <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)} placeholder="Cari menu…"
@@ -659,7 +675,7 @@ export default function Dashboard({
             { href: "#template", label: "Template", icon: LayoutTemplate },
             { href: "#riwayat", label: "Riwayat", icon: History },
             { href: "#analitik", label: "Laporan & Analitik", icon: BarChart3Icon },
-            ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
+            ...(isAdmin ? [{ href: "#admin", label: "Kelola User", icon: ShieldCheck }] : []),
             { href: "#pengaturan", label: "Pengaturan", icon: Settings },
           ]},
         ].map(({ group, items }) => {
@@ -671,15 +687,18 @@ export default function Dashboard({
             <div key={group} className="flex flex-wrap items-center gap-2">
               <span className="w-20 shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted">{group}</span>
               {visible.map((m) => (
-                <a key={m.href} href={m.href} className="flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+                <button key={m.href} type="button" onClick={() => go(m.href.slice(1))}
+                  aria-current={view === m.href.slice(1) ? "page" : undefined}
+                  className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-sm ${view === m.href.slice(1) ? "border-rose-300 bg-gradient-to-r from-rose-500 to-fuchsia-500 text-white" : "border-white/50 bg-white text-ink"}`}>
                   <m.icon size={15} /> {m.label}
-                </a>
+                </button>
               ))}
             </div>
           );
         })}
       </nav>
-      <div id="dashboard" className="mx-auto max-w-7xl px-5 pb-16 pt-9 sm:px-8 sm:pt-12">
+      <div id="dashboard" className="mx-auto max-w-7xl px-5 pb-10 pt-9 sm:px-8 sm:pt-12">
+        {view === "dashboard" && (<>
         <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal/15 bg-white px-3 py-1.5 text-xs font-semibold text-teal">
@@ -701,7 +720,8 @@ export default function Dashboard({
         </section>
 
         <DashboardSummary histories={histories} bank={bank} pendingCount={pendingUsers.filter((u) => u.status === "pending").length} isAdmin={isAdmin} role={role} />
-        {canAccessMenu(role, "converter") && (
+        </>)}
+        {view === "converter" && canAccessMenu(role, "converter") && (
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
           <form id="converter" onSubmit={onSubmit} className="space-y-6 scroll-mt-24">
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
@@ -1105,154 +1125,10 @@ export default function Dashboard({
               />
             ))}
 
-            {isAdmin && (
-              <section id="admin" className="rounded-3xl border border-amber-200 bg-white p-5 shadow-card sm:p-6 scroll-mt-24">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-bold">Inbox Persetujuan Akun</h2>
-                    <p className="mt-1 text-sm text-muted">
-                      Setujui akun baru dan atur perannya: Guru (akademik, presensi, jadwal, materi) atau Staf (siswa, SPP, pendaftaran, pengumuman). Admin penuh.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadPendingUsers()}
-                    disabled={isLoadingPendingUsers || updatingPendingUserId !== null}
-                    aria-label="Muat ulang inbox persetujuan"
-                    className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      size={16}
-                      className={isLoadingPendingUsers ? "animate-spin" : ""}
-                    />
-                  </button>
-                </div>
-                {pendingUsersError && (
-                  <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
-                    {pendingUsersError}
-                  </p>
-                )}
-                {pendingUsers.length === 0 ? (
-                  <p className="mt-5 rounded-2xl bg-slate-50 px-4 py-5 text-center text-sm text-muted">
-                    {isLoadingPendingUsers ? "Memuat akun..." : "Belum ada akun lain yang terdaftar."}
-                  </p>
-                ) : (
-                  <ul className="mt-5 space-y-3">
-                    {pendingUsers.map((pendingUser) => (
-                      <li key={pendingUser.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-100 p-3">
-                        <span className="min-w-0">
-                          <span className="block break-all text-sm font-medium text-slate-800">{pendingUser.email}</span>
-                          <span className="text-xs text-muted">
-                            Status: {pendingUser.status ?? "pending"} · Peran: {pendingUser.role === "staf" ? "Staf" : pendingUser.role === "guru" ? "Guru" : "Belum ditentukan"}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 flex-wrap items-center gap-2">
-                          <label className="sr-only" htmlFor={`role-${pendingUser.id}`}>Peran {pendingUser.email}</label>
-                          <select id={`role-${pendingUser.id}`}
-                            value={approveRoles[pendingUser.id] ?? (pendingUser.role === "staf" ? "staf" : "guru")}
-                            onChange={(e) => setApproveRoles((cur) => ({ ...cur, [pendingUser.id]: e.target.value as "guru" | "staf" }))}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold">
-                            <option value="guru">Guru</option>
-                            <option value="staf">Staf</option>
-                          </select>
-                          {pendingUser.status === "pending" ? (
-                            <>
-                              <button type="button" onClick={() => void updatePendingUser(pendingUser, "approve")}
-                                disabled={updatingPendingUserId !== null}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                                {updatingPendingUserId === pendingUser.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check size={14} />}
-                                Approve
-                              </button>
-                              <button type="button" onClick={() => void updatePendingUser(pendingUser, "reject")}
-                                disabled={updatingPendingUserId !== null}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50">
-                                <X size={14} /> Tolak
-                              </button>
-                            </>
-                          ) : (
-                            <button type="button" onClick={() => void updatePendingUser(pendingUser, "setRole")}
-                              disabled={updatingPendingUserId !== null}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                              {updatingPendingUserId === pendingUser.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check size={14} />}
-                              Simpan peran
-                            </button>
-                          )}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            )}
-
-            <section id="riwayat" className="rounded-3xl scroll-mt-24 border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h2 className="text-lg font-bold">Riwayat konversi</h2>
-                  <p className="mt-1 text-sm text-muted">Dokumen terbaru dari workspace Anda.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void loadHistories()}
-                  disabled={
-                    isLoadingHistory ||
-                    deletingHistoryId !== null ||
-                    downloadingHistoryKey !== null
-                  }
-                  aria-label="Muat ulang riwayat"
-                  className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
-                >
-                  <RefreshCw size={16} className={isLoadingHistory ? "animate-spin" : ""} />
-                </button>
-              </div>
-
-              {historyActionError && (
-                <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
-                  {historyActionError}
-                </p>
-              )}
-
-              {historyError ? (
-                <p role="status" className="mt-5 rounded-xl bg-amber-50 px-3 py-3 text-xs leading-5 text-amber-800">
-                  {historyError}
-                </p>
-              ) : histories.length === 0 ? (
-                <div className="mt-5 rounded-2xl bg-slate-50 px-4 py-6 text-center">
-                  <FileText className="mx-auto mb-2 text-slate-400" size={22} />
-                  <p className="text-sm font-medium text-muted">Belum ada riwayat</p>
-                  <p className="mt-1 text-xs text-slate-400">Hasil konversi akan tampil di sini.</p>
-                </div>
-              ) : (
-                <div className="mt-5 space-y-3">
-                  {histories.slice(0, 6).map((item) => (
-                    <HistoryItem
-                      key={item.id}
-                      item={item}
-                      onDelete={() => void deleteHistory(item)}
-                      onDownload={(format) => void downloadHistoryFile(item, format)}
-                      isDeleting={deletingHistoryId === item.id}
-                      isDeleteDisabled={
-                        deletingHistoryId !== null || downloadingHistoryKey !== null
-                      }
-                      downloadingFormat={
-                        downloadingHistoryKey === `${item.id}:docx`
-                          ? "docx"
-                          : downloadingHistoryKey === `${item.id}:pdf`
-                            ? "pdf"
-                            : null
-                      }
-                      isDownloadDisabled={
-                        downloadingHistoryKey !== null || deletingHistoryId !== null
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
           </aside>
         </div>
         )}
-        {previewResults.length > 0 && canAccessMenu(role, "converter") && (
+        {view === "converter" && previewResults.length > 0 && canAccessMenu(role, "converter") && (
           <PreviewEditor
             results={previewResults}
             updateExam={updatePreviewExam}
@@ -1261,28 +1137,210 @@ export default function Dashboard({
           />
         )}
       </div>
-        {canAccessMenu(role, "template") && (
-        <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
+        {view === "template" && canAccessMenu(role, "template") && (
+        <div className="mx-auto mb-10 max-w-7xl space-y-6 px-5 sm:px-8">
+          <WordTemplate />
           <TemplateEditor
             templates={templates}
             setTemplates={setTemplates}
             activeTemplate={activeTemplate}
             setActiveTemplateId={setActiveTemplateId}
-            onUseTemplate={(template) => {
-              applyTemplate(template);
-              document.getElementById("converter")?.scrollIntoView({ behavior: "smooth" });
-            }}
+            onUseTemplate={(template) => { applyTemplate(template); go("converter"); }}
           />
         </div>
         )}
-        <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} role={role} />
-        <section id="pengaturan" className="mx-auto mb-16 mt-10 max-w-7xl rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24">
-          <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
-          <p className="mt-2 text-sm leading-6 text-muted">Semua modul project besar sudah aktif: Dashboard, Converter Soal, Template, Bank Soal, Generator Dokumen, Paket Ujian, Laporan &amp; Analitik, Koreksi &amp; Nilai, Jadwal Wawancara, Data Siswa, Pengumuman, Presensi, Jadwal Kelas, Pembayaran SPP, Try Out & Hasil, Materi & Tugas, Pendaftaran Siswa, Riwayat{isAdmin ? ", dan Admin" : ""}. Tema terang/gelap diatur lewat tombol tema di navigasi atas. Data Bank Soal, template, dan rekap nilai tersinkron antar perangkat lewat Supabase (cache browser untuk offline). Peran akun Anda: {ROLE_LABELS[role]}.</p>
-          <button type="button" onClick={toggleTheme} className="mt-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
-            {dark ? <Sun size={15} /> : <Moon size={15} />} Ganti ke tema {dark ? "terang" : "gelap"}
-          </button>
+        <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} role={role} view={view} />
+        {view === "riwayat" && canAccessMenu(role, "riwayat") && (
+          <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
+          <section id="riwayat" className="rounded-3xl scroll-mt-24 border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-lg font-bold">Riwayat konversi</h2>
+                <p className="mt-1 text-sm text-muted">Dokumen terbaru dari workspace Anda.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadHistories()}
+                disabled={
+                  isLoadingHistory ||
+                  deletingHistoryId !== null ||
+                  downloadingHistoryKey !== null
+                }
+                aria-label="Muat ulang riwayat"
+                className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
+              >
+                <RefreshCw size={16} className={isLoadingHistory ? "animate-spin" : ""} />
+              </button>
+            </div>
+
+            {historyActionError && (
+              <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                {historyActionError}
+              </p>
+            )}
+
+            {historyError ? (
+              <p role="status" className="mt-5 rounded-xl bg-amber-50 px-3 py-3 text-xs leading-5 text-amber-800">
+                {historyError}
+              </p>
+            ) : histories.length === 0 ? (
+              <div className="mt-5 rounded-2xl bg-slate-50 px-4 py-6 text-center">
+                <FileText className="mx-auto mb-2 text-slate-400" size={22} />
+                <p className="text-sm font-medium text-muted">Belum ada riwayat</p>
+                <p className="mt-1 text-xs text-slate-400">Hasil konversi akan tampil di sini.</p>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-3">
+                {histories.map((item) => (
+                  <HistoryItem
+                    key={item.id}
+                    item={item}
+                    onDelete={() => void deleteHistory(item)}
+                    onDownload={(format) => void downloadHistoryFile(item, format)}
+                    isDeleting={deletingHistoryId === item.id}
+                    isDeleteDisabled={
+                      deletingHistoryId !== null || downloadingHistoryKey !== null
+                    }
+                    downloadingFormat={
+                      downloadingHistoryKey === `${item.id}:docx`
+                        ? "docx"
+                        : downloadingHistoryKey === `${item.id}:pdf`
+                          ? "pdf"
+                          : null
+                    }
+                    isDownloadDisabled={
+                      downloadingHistoryKey !== null || deletingHistoryId !== null
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+          </div>
+        )}
+        {view === "admin" && isAdmin && (
+          <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
+          {isAdmin && (
+            <section id="admin" className="rounded-3xl border border-amber-200 bg-white p-5 shadow-card sm:p-6 scroll-mt-24">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold">Kelola User</h2>
+                  <p className="mt-1 text-sm text-muted">
+                    Setujui akun baru dan atur perannya: Guru (akademik, presensi, jadwal, materi) atau Staf (siswa, SPP, pendaftaran, pengumuman). Admin penuh.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadPendingUsers()}
+                  disabled={isLoadingPendingUsers || updatingPendingUserId !== null}
+                  aria-label="Muat ulang inbox persetujuan"
+                  className="rounded-xl border border-slate-200 p-2 text-muted transition hover:bg-slate-50 hover:text-teal disabled:opacity-50"
+                >
+                  <RefreshCw
+                    size={16}
+                    className={isLoadingPendingUsers ? "animate-spin" : ""}
+                  />
+                </button>
+              </div>
+              {pendingUsersError && (
+                <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                  {pendingUsersError}
+                </p>
+              )}
+              {pendingUsers.length === 0 ? (
+                <p className="mt-5 rounded-2xl bg-slate-50 px-4 py-5 text-center text-sm text-muted">
+                  {isLoadingPendingUsers ? "Memuat akun..." : "Belum ada akun lain yang terdaftar."}
+                </p>
+              ) : (
+                <ul className="mt-5 space-y-3">
+                  {pendingUsers.map((pendingUser) => (
+                    <li key={pendingUser.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-100 p-3">
+                      <span className="min-w-0">
+                        <span className="block break-all text-sm font-medium text-slate-800">{pendingUser.email}</span>
+                        <span className="text-xs text-muted">
+                          Status: {pendingUser.status ?? "pending"} · Peran: {pendingUser.role === "staf" ? "Staf" : pendingUser.role === "guru" ? "Guru" : "Belum ditentukan"}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 flex-wrap items-center gap-2">
+                        <label className="sr-only" htmlFor={`role-${pendingUser.id}`}>Peran {pendingUser.email}</label>
+                        <select id={`role-${pendingUser.id}`}
+                          value={approveRoles[pendingUser.id] ?? (pendingUser.role === "staf" ? "staf" : "guru")}
+                          onChange={(e) => setApproveRoles((cur) => ({ ...cur, [pendingUser.id]: e.target.value as "guru" | "staf" }))}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold">
+                          <option value="guru">Guru</option>
+                          <option value="staf">Staf</option>
+                        </select>
+                        {pendingUser.status === "pending" ? (
+                          <>
+                            <button type="button" onClick={() => void updatePendingUser(pendingUser, "approve")}
+                              disabled={updatingPendingUserId !== null}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                              {updatingPendingUserId === pendingUser.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check size={14} />}
+                              Approve
+                            </button>
+                            <button type="button" onClick={() => void updatePendingUser(pendingUser, "reject")}
+                              disabled={updatingPendingUserId !== null}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50">
+                              <X size={14} /> Tolak
+                            </button>
+                          </>
+                        ) : (
+                          <button type="button" onClick={() => void updatePendingUser(pendingUser, "setRole")}
+                            disabled={updatingPendingUserId !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                            {updatingPendingUserId === pendingUser.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check size={14} />}
+                            Simpan peran
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
+          </div>
+        )}
+        {view === "pengaturan" && canAccessMenu(role, "pengaturan") && (
+        <section id="pengaturan" className="mx-auto mb-16 mt-2 max-w-7xl rounded-3xl border border-white/60 bg-white p-5 shadow-card sm:p-7">
+          <div className="flex items-center gap-3"><Settings className="text-rose-500" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div className="rounded-3xl bg-rose-50/60 p-4">
+              <h3 className="text-sm font-bold">Tampilan</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">Tema iOS glass lembut, terang atau gelap. Pilihan tersimpan di perangkat ini.</p>
+              <button type="button" onClick={toggleTheme} className="mt-3 inline-flex items-center gap-2 rounded-full border border-rose-100 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+                {dark ? <Sun size={15} /> : <Moon size={15} />} Ganti ke tema {dark ? "terang" : "gelap"}
+              </button>
+            </div>
+            <div className="rounded-3xl bg-fuchsia-50/60 p-4">
+              <h3 className="text-sm font-bold">Akun & peran</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">Akun aktif: <b>{userEmail}</b> · Peran: <b>{ROLE_LABELS[role]}</b>.{isAdmin ? " Kelola persetujuan dan peran guru/staf di menu Kelola User." : ""}</p>
+              {isAdmin && <button type="button" onClick={() => go("admin")} className="mt-3 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500 px-4 py-2 text-xs font-bold text-white shadow">Buka Kelola User</button>}
+            </div>
+            <div className="rounded-3xl bg-violet-50/60 p-4">
+              <h3 className="text-sm font-bold">Google Drive hasil dokumen</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">
+                Status koneksi: <b>{driveAuthMode === "oauth2" ? "OAuth terhubung" : driveAuthMode === "service_account" ? "Service account" : "Belum terhubung"}</b>.
+                Template Word menyimpan otomatis hanya bila Drive terhubung sebagai desiyenipardede@gmail.com — status akunnya tampil di menu Template.
+              </p>
+              <button type="button" onClick={() => go("template")} className="mt-3 inline-flex items-center gap-2 rounded-full border border-violet-100 bg-white px-4 py-2 text-xs font-semibold shadow-sm">Cek di Template Word</button>
+            </div>
+            <div className="rounded-3xl bg-pink-50/60 p-4">
+              <h3 className="text-sm font-bold">Data & sinkronisasi</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">Bank Soal, template, dan rekap nilai tersinkron antar perangkat lewat Supabase, dengan cache browser untuk offline. Data Star Ed tersimpan di Supabase per akun pemilik.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => go("riwayat")} className="rounded-full border border-pink-100 bg-white px-4 py-2 text-xs font-semibold shadow-sm">Riwayat konversi</button>
+                <button type="button" onClick={() => go("analitik")} className="rounded-full border border-pink-100 bg-white px-4 py-2 text-xs font-semibold shadow-sm">Laporan & Analitik</button>
+              </div>
+            </div>
+            <div className="rounded-3xl bg-rose-50/60 p-4 md:col-span-2">
+              <h3 className="text-sm font-bold">Format & kebiasaan</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">Tanggal ditampilkan format tanggal bulan tahun (mis. {formatTanggal(new Date())}), jam dipilih dengan roda jam seperti set alarm, siswa wawancara dipilih dari Data Siswa terdaftar, dan pewawancara dipilih dari daftar yang bisa ditambah.</p>
+            </div>
+          </div>
         </section>
+        )}
     </main>
   );
 }
@@ -2451,9 +2509,7 @@ function HistoryItem({
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] text-slate-400">
-          {new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(
-            new Date(item.created_at),
-          )}
+{formatTanggal(item.created_at)}
         </span>
         <div className="flex flex-wrap gap-1.5">
           {downloadFormats.map(({ format, label, available }) => (

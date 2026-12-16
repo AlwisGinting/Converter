@@ -87,7 +87,7 @@ function downloadText(text: string, filename: string, mime = "text/csv;charset=u
 
 const CSV_HEADER = "nama,kelas,program,sekolah,nama_orang_tua,telepon_orang_tua,telepon_siswa,email,alamat,status,catatan";
 
-export default function StarEd() {
+export default function StarEd({ view = "data-siswa" }: { view?: string }) {
   const [students, setStudents] = useState<Student[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -226,6 +226,7 @@ export default function StarEd() {
 
   return (
     <>
+      {view === "data-siswa" && (
       <section id="data-siswa" className={sectionClass}>
         <div className="flex items-center gap-3"><Users className="text-teal" size={20} /><h2 className="text-lg font-bold">Data Siswa &amp; Kelas — Star Ed</h2></div>
         <p className="mt-1 text-sm text-muted">
@@ -336,7 +337,8 @@ export default function StarEd() {
           </table>
         </div>
       </section>
-
+      )}
+      {view === "pengumuman" && (
       <section id="pengumuman" className={sectionClass}>
         <div className="flex items-center gap-3"><Megaphone className="text-teal" size={20} /><h2 className="text-lg font-bold">Pengumuman &amp; Email Massal — Star Ed</h2></div>
         <p className="mt-1 text-sm text-muted">
@@ -419,6 +421,7 @@ export default function StarEd() {
           )}
         </ul>
       </section>
+      )}
     </>
   );
 }

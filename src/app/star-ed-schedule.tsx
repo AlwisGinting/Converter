@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Student } from "./star-ed";
+import { DateField, TimePicker } from "./ui-controls";
 import {
   DAYS, classConflictIds, classTimeLabel, findClassConflicts,
   sortClassEntries, toMinutes, type ClassEntry,
@@ -221,8 +222,8 @@ export function Presensi() {
             <option value="">Semua program</option>
             {programList.map((k) => <option key={k}>{k}</option>)}
           </select></label>
-        <label><span className={labelClass}>Tanggal</span>
-          <input type="date" className={inputClass} value={tanggal} onChange={(e) => setTanggal(e.target.value)} /></label>
+        <div><span className={labelClass}>Tanggal</span>
+          <DateField value={tanggal} onChange={setTanggal} label="Tanggal presensi" /></div>
         <label><span className={labelClass}>Pertemuan</span>
           <input className={inputClass} value={pertemuan} onChange={(e) => setPertemuan(e.target.value)} placeholder="mis. Pertemuan 3" /></label>
         <label><span className={labelClass}>Mapel / materi</span>
@@ -276,10 +277,10 @@ export function Presensi() {
       <div className="mt-8 border-t border-slate-100 pt-5">
         <h3 className="text-base font-bold">Rekap kehadiran</h3>
         <div className="mt-3 flex flex-wrap items-end gap-3">
-          <label><span className={labelClass}>Dari tanggal</span>
-            <input type="date" className={inputClass} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-          <label><span className={labelClass}>Sampai tanggal</span>
-            <input type="date" className={inputClass} value={to} onChange={(e) => setTo(e.target.value)} /></label>
+          <div><span className={labelClass}>Dari tanggal</span>
+            <DateField value={from} onChange={setFrom} label="Dari tanggal" /></div>
+          <div><span className={labelClass}>Sampai tanggal</span>
+            <DateField value={to} onChange={setTo} label="Sampai tanggal" /></div>
           <label><span className={labelClass}>Kelas</span>
             <select className={inputClass} value={rekapKelas} onChange={(e) => setRekapKelas(e.target.value)}>
               <option value="">Semua kelas</option>
@@ -554,12 +555,10 @@ export function JadwalKelas() {
         {field("mapel", "Mapel", { placeholder: "mis. Matematika" })}
         {field("pengajar", "Pengajar", { placeholder: "Nama pengajar" })}
         {field("ruangan", "Ruangan / link", { placeholder: "mis. Ruang 2" })}
-        <label><span className={labelClass}>Jam mulai</span>
-          <input type="time" className={inputClass} value={form.jamMulai}
-            onChange={(e) => setForm({ ...form, jamMulai: e.target.value })} /></label>
-        <label><span className={labelClass}>Jam selesai</span>
-          <input type="time" className={inputClass} value={form.jamSelesai}
-            onChange={(e) => setForm({ ...form, jamSelesai: e.target.value })} /></label>
+        <div><span className={labelClass}>Jam mulai</span>
+          <TimePicker label="Jam mulai kelas" value={form.jamMulai} onChange={(v) => setForm({ ...form, jamMulai: v })} /></div>
+        <div><span className={labelClass}>Jam selesai</span>
+          <TimePicker label="Jam selesai kelas" value={form.jamSelesai} onChange={(v) => setForm({ ...form, jamSelesai: v })} /></div>
         {field("catatan", "Catatan")}
       </div>
       {draftConflicts.length > 0 && (

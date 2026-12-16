@@ -18,6 +18,9 @@ import {
   sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
 } from "@/lib/interview-schedule";
 import { inviteMailto, isHttpUrl, isValidEmail, meetingLinkOf } from "@/lib/interview-invite";
+import { DateField, TimePicker } from "./ui-controls";
+import { formatTanggal } from "@/lib/format-date";
+import type { Student } from "./star-ed";
 
 export interface BankQuestion {
   id: string;
@@ -332,7 +335,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin, role 
             {histories.slice(0, 5).map((h) => (
               <li key={h.id} className="flex justify-between gap-3">
                 <span className="truncate">{h.document_title}</span>
-                <span className="shrink-0">{new Date(h.created_at).toLocaleDateString("id-ID")} · {h.total_pg} PG · {h.total_essay} esai</span>
+                <span className="shrink-0">{formatTanggal(h.created_at)} · {h.total_pg} PG · {h.total_essay} esai</span>
               </li>
             ))}
           </ul>
@@ -858,6 +861,13 @@ function JadwalWawancara() {
   const [sending, setSending] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [dayFilter, setDayFilter] = useState("");
+  const [students, setStudents] = useState<Student[]>([]);
+  const [extraInterviewers, setExtraInterviewers] = useState<string[]>([]);
+  const [newInterviewer, setNewInterviewer] = useState("");
+  const interviewers = [...new Set([
+    ...boards.flatMap((b) => b.entries.map((e) => e.pewawancara).filter(Boolean)),
+    ...extraInterviewers,
+  ])].sort();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -882,6 +892,12 @@ function JadwalWawancara() {
     } catch (e) { setError(e instanceof Error ? e.message : "Jadwal tidak dapat dimuat."); }
   };
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void fetch("/api/students", { cache: "no-store" }).then((r) => r.json())
+      .then((d: { students?: Student[] }) => setStudents((d.students ?? []).filter((x) => x.status === "Aktif")))
+      .catch(() => setStudents([]));
+    try { setExtraInterviewers(JSON.parse(localStorage.getItem("star-ed-pewawancara") ?? "[]") as string[]); } catch {}
+  }, []);
 
   const createBoard = async () => {
     setBusy(true); setError("");
@@ -927,7 +943,10 @@ function JadwalWawancara() {
 
   const saveEntry = () => {
     if (!active) { setError("Buat papan jadwal dulu."); return; }
-    if (!form.nama.trim()) { setError("Nama siswa wajib diisi."); return; }
+    if (!form.nama.trim()) { setError("Pilih siswa dari Data Siswa & Kelas dulu."); return; }
+    if (students.length > 0 && !students.some((x) => x.nama === form.nama)) {
+      setError("Siswa harus terdaftar dulu di Data Siswa & Kelas (status Aktif)."); return;
+    }
     if (!form.tanggal) { setError("Tanggal wajib diisi."); return; }
     if (!form.jamMulai) { setError("Jam mulai wajib diisi."); return; }
     if (form.email.trim() && !isValidEmail(form.email)) { setError("Format email siswa/orang tua tidak valid."); return; }
@@ -1066,15 +1085,22 @@ function JadwalWawancara() {
         </div>
       )}
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label><span className={labelClass}>Nama siswa</span>
-          <input className={inputClass} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></label>
-        <label><span className={labelClass}>Tanggal</span>
-          <input type="date" className={inputClass} value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })} /></label>
-        <label><span className={labelClass}>Jam mulai</span>
-          <input type="time" className={inputClass} value={form.jamMulai}
-            onChange={(e) => setForm({ ...form, jamMulai: e.target.value, jamSelesai: form.jamSelesai && toMinutes(form.jamSelesai)! > toMinutes(e.target.value)! ? form.jamSelesai : addMinutes(e.target.value, 30) })} /></label>
-        <label><span className={labelClass}>Jam selesai</span>
-          <input type="time" className={inputClass} value={form.jamSelesai} onChange={(e) => setForm({ ...form, jamSelesai: e.target.value })} /></label>
+        <label><span className={labelClass}>Siswa (dari Data Siswa & Kelas)</span>
+          <select className={inputClass} value={form.nama} onChange={(e) => {
+            const st = students.find((x) => x.nama === e.target.value);
+            setForm({ ...form, nama: e.target.value, email: st?.email || form.email });
+          }}>
+            <option value="">{students.length ? "— Pilih siswa terdaftar —" : "Belum ada siswa aktif, daftarkan dulu di Data Siswa"}</option>
+            {students.map((st) => <option key={st.id} value={st.nama}>{st.nama} · {st.kelas}{st.program ? ` · ${st.program}` : ""}</option>)}
+            {form.nama && !students.some((x) => x.nama === form.nama) && <option value={form.nama}>{form.nama} (jadwal lama)</option>}
+          </select></label>
+        <div><span className={labelClass}>Tanggal</span>
+          <DateField value={form.tanggal} onChange={(v) => setForm({ ...form, tanggal: v })} label="Tanggal wawancara" /></div>
+        <div><span className={labelClass}>Jam mulai</span>
+          <TimePicker label="Jam mulai wawancara" value={form.jamMulai}
+            onChange={(v) => setForm({ ...form, jamMulai: v, jamSelesai: form.jamSelesai && toMinutes(form.jamSelesai)! > toMinutes(v)! ? form.jamSelesai : addMinutes(v, 30) })} /></div>
+        <div><span className={labelClass}>Jam selesai</span>
+          <TimePicker label="Jam selesai wawancara" value={form.jamSelesai} onChange={(v) => setForm({ ...form, jamSelesai: v })} /></div>
         <div>
           <span className={labelClass}>Durasi cepat</span>
           <div className="flex flex-wrap gap-1.5">
@@ -1085,8 +1111,23 @@ function JadwalWawancara() {
             ))}
           </div>
         </div>
-        <label><span className={labelClass}>Pewawancara</span>
-          <input className={inputClass} value={form.pewawancara} onChange={(e) => setForm({ ...form, pewawancara: e.target.value })} /></label>
+        <div><span className={labelClass}>Pewawancara</span>
+          <select className={inputClass} value={form.pewawancara} onChange={(e) => setForm({ ...form, pewawancara: e.target.value })}>
+            <option value="">— Pilih pewawancara —</option>
+            {interviewers.map((n) => <option key={n} value={n}>{n}</option>)}
+            {form.pewawancara && !interviewers.includes(form.pewawancara) && <option value={form.pewawancara}>{form.pewawancara}</option>}
+          </select>
+          <span className="mt-1.5 flex gap-1.5">
+            <input className={inputClass} value={newInterviewer} onChange={(e) => setNewInterviewer(e.target.value)}
+              placeholder="Pewawancara baru…" aria-label="Nama pewawancara baru" />
+            <button type="button" className={ghostClass} disabled={!newInterviewer.trim()} onClick={() => {
+              const name = newInterviewer.trim();
+              const next = [...new Set([...extraInterviewers, name])];
+              setExtraInterviewers(next);
+              try { localStorage.setItem("star-ed-pewawancara", JSON.stringify(next)); } catch {}
+              setForm({ ...form, pewawancara: name }); setNewInterviewer("");
+            }}>+ Add</button>
+          </span></div>
         <label><span className={labelClass}>Ruangan / link meeting</span>
           <input className={inputClass} value={form.ruangan} onChange={(e) => setForm({ ...form, ruangan: e.target.value })} placeholder="Ruang 2 atau https://meet…" /></label>
         <label><span className={labelClass}>Email siswa / orang tua</span>
@@ -1126,7 +1167,7 @@ function JadwalWawancara() {
               )}
             </div>
             <label className="flex items-center gap-2 text-xs font-semibold text-muted">Lihat tanggal
-              <input type="date" className={`${inputClass} w-auto`} value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} />
+              <DateField className="w-52" value={dayFilter} onChange={setDayFilter} label="Lihat tanggal" />
               {dayFilter && <button type="button" className="font-bold text-teal" onClick={() => setDayFilter("")}>Semua hari</button>}
             </label>
           </div>
@@ -1159,7 +1200,7 @@ function JadwalWawancara() {
                           {e.email ? e.email : "Email belum diisi"}
                           {meetingLinkOf(e, defaultMeeting) ? " · Zoom siap" : " · Link Zoom belum ada"}
                           {e.emailStatus === "terkirim" && (
-                            <span className="ml-1 font-bold text-teal">· Undangan terkirim{e.emailSentAt ? ` ${new Date(e.emailSentAt).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
+                            <span className="ml-1 font-bold text-teal">· Undangan terkirim{e.emailSentAt ? ` ${`${formatTanggal(e.emailSentAt)} ${new Date(e.emailSentAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".")}`}` : ""}</span>
                           )}
                           {e.emailStatus === "gagal" && (
                             <span className="ml-1 font-bold text-rose-700">· Undangan gagal{e.emailError ? `: ${e.emailError}` : ""}</span>
@@ -1197,15 +1238,16 @@ function JadwalWawancara() {
 
 /* ---------------- Gabungan modul ---------------- */
 
-export default function Modules({ histories, bank, setBank, previewResults, template, role = "admin" }: {
+export default function Modules({ histories, bank, setBank, previewResults, template, role = "admin", view }: {
   histories: ConversionHistory[];
   bank: BankQuestion[];
   setBank: (b: BankQuestion[]) => void;
   previewResults: PreviewDocumentResult[];
   template: ExamTemplateConfig;
   role?: UserRole;
+  view: string;
 }) {
-  const can = (menu: string) => canAccessMenu(role, menu);
+  const can = (menu: string) => view === menu && canAccessMenu(role, menu);
   return (
     <div className="mx-auto mb-10 max-w-7xl space-y-6 px-5 sm:px-8">
       {can("bank-soal") && <BankSoal bank={bank} setBank={setBank} previewResults={previewResults} />}
@@ -1214,7 +1256,7 @@ export default function Modules({ histories, bank, setBank, previewResults, temp
       {can("analitik") && <Analitik histories={histories} bank={bank} />}
       {can("koreksi") && <Koreksi />}
       {can("jadwal-wawancara") && <JadwalWawancara />}
-      {(can("data-siswa") || can("pengumuman")) && <StarEd />}
+      {(can("data-siswa") || can("pengumuman")) && <StarEd view={view} />}
       {can("presensi") && <Presensi />}
       {can("jadwal-kelas") && <JadwalKelas />}
       {can("spp") && <PembayaranSpp />}
