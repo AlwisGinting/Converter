@@ -2,7 +2,7 @@
 
 import {
   BarChart3, BookOpenCheck, ClipboardList, Database, Download, FilePlus2,
-  AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, GraduationCap, Layers, Pencil, Plus, Search, Shuffle, Trash2, X,
+  AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, GraduationCap, Layers, Mail, Pencil, Plus, Search, Shuffle, Trash2, X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
@@ -17,6 +17,7 @@ import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
   sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
 } from "@/lib/interview-schedule";
+import { inviteMailto, isHttpUrl, isValidEmail, meetingLinkOf } from "@/lib/interview-invite";
 
 export interface BankQuestion {
   id: string;
@@ -842,6 +843,7 @@ function Koreksi() {
 interface InterviewBoard {
   id: string; token: string; title: string;
   entries: InterviewEntryLike[];
+  default_meeting_link?: string;
   updated_at: string;
 }
 
@@ -849,7 +851,11 @@ function JadwalWawancara() {
   const [boards, setBoards] = useState<InterviewBoard[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [title, setTitle] = useState("Jadwal Wawancara Persiapan Ujian");
-  const [form, setForm] = useState({ nama: "", tanggal: "", jamMulai: "", jamSelesai: "", pewawancara: "", ruangan: "", status: "Terjadwal" });
+  const [form, setForm] = useState({ nama: "", tanggal: "", jamMulai: "", jamSelesai: "", pewawancara: "", ruangan: "", status: "Terjadwal", email: "", linkMeeting: "" });
+  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [defaultMeeting, setDefaultMeeting] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [sending, setSending] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [dayFilter, setDayFilter] = useState("");
   const [notice, setNotice] = useState("");
@@ -868,10 +874,11 @@ function JadwalWawancara() {
   const load = async () => {
     try {
       const res = await fetch("/api/interview", { cache: "no-store" });
-      const data = (await res.json()) as { boards?: InterviewBoard[]; error?: string };
+      const data = (await res.json()) as { boards?: InterviewBoard[]; emailConfigured?: boolean; error?: string };
       if (!res.ok) throw new Error(data.error || "Jadwal tidak dapat dimuat.");
       setBoards(data.boards ?? []);
-      if (data.boards?.[0]) { setActiveId(data.boards[0].id); setTitle(data.boards[0].title); }
+      setEmailConfigured(Boolean(data.emailConfigured));
+      if (data.boards?.[0]) { setActiveId(data.boards[0].id); setTitle(data.boards[0].title); setDefaultMeeting(data.boards[0].default_meeting_link ?? ""); }
     } catch (e) { setError(e instanceof Error ? e.message : "Jadwal tidak dapat dimuat."); }
   };
   useEffect(() => { void load(); }, []);
@@ -897,7 +904,7 @@ function JadwalWawancara() {
     try {
       const res = await fetch("/api/interview", {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: active.id, title, entries, ...extra }),
+        body: JSON.stringify({ id: active.id, title, entries, defaultMeetingLink: defaultMeeting, ...extra }),
       });
       const data = (await res.json()) as { board?: InterviewBoard; error?: string };
       if (!res.ok || !data.board) throw new Error(data.error || "Jadwal gagal disimpan.");
@@ -911,6 +918,7 @@ function JadwalWawancara() {
     id: editingEntryId ?? "__draft__", nama: form.nama, tanggal: form.tanggal,
     jam: form.jamMulai, jamMulai: form.jamMulai, jamSelesai: form.jamSelesai,
     pewawancara: form.pewawancara, ruangan: form.ruangan, status: form.status,
+    email: form.email.trim(), linkMeeting: form.linkMeeting.trim(),
   };
   const draftConflicts = active && form.nama.trim() && form.tanggal && form.jamMulai
     ? findConflicts([...active.entries.filter((e) => e.id !== editingEntryId), draftEntry])
@@ -922,6 +930,8 @@ function JadwalWawancara() {
     if (!form.nama.trim()) { setError("Nama siswa wajib diisi."); return; }
     if (!form.tanggal) { setError("Tanggal wajib diisi."); return; }
     if (!form.jamMulai) { setError("Jam mulai wajib diisi."); return; }
+    if (form.email.trim() && !isValidEmail(form.email)) { setError("Format email siswa/orang tua tidak valid."); return; }
+    if (form.linkMeeting.trim() && !isHttpUrl(form.linkMeeting)) { setError("Link Zoom/meeting harus berupa URL https://…"); return; }
     const mulai = toMinutes(form.jamMulai);
     const selesai = form.jamSelesai ? toMinutes(form.jamSelesai) : null;
     if (selesai !== null && mulai !== null && selesai <= mulai) {
@@ -934,7 +944,14 @@ function JadwalWawancara() {
       }).join("; ");
       if (!window.confirm(`Jadwal ini bentrok dengan: ${detail}. Tetap simpan?`)) return;
     }
-    const entry: InterviewEntryLike = { ...draftEntry, id: editingEntryId ?? uid(), jamSelesai: form.jamSelesai || addMinutes(form.jamMulai, 30) };
+    const previous = editingEntryId ? active.entries.find((e) => e.id === editingEntryId) : undefined;
+    const keepStatus = previous && previous.email === draftEntry.email && previous.tanggal === draftEntry.tanggal
+      && startTime(previous) === draftEntry.jamMulai && (previous.linkMeeting ?? "") === draftEntry.linkMeeting;
+    const entry: InterviewEntryLike = {
+      ...draftEntry, id: editingEntryId ?? uid(), jamSelesai: form.jamSelesai || addMinutes(form.jamMulai, 30),
+      emailStatus: keepStatus ? previous?.emailStatus : "", emailSentAt: keepStatus ? previous?.emailSentAt : "",
+      emailError: keepStatus ? previous?.emailError : "",
+    };
     const entries = editingEntryId
       ? active.entries.map((e) => (e.id === editingEntryId ? entry : e))
       : [...active.entries, entry];
@@ -944,10 +961,40 @@ function JadwalWawancara() {
     setForm({
       nama: "", tanggal: form.tanggal, jamMulai: nextStart,
       jamSelesai: addMinutes(nextStart, duration),
-      pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal",
+      pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal", email: "", linkMeeting: form.linkMeeting,
     });
     setEditingEntryId(null);
     void saveBoard(entries);
+  };
+
+  const sendInvites = async (ids: string[]) => {
+    if (!active || ids.length === 0) return;
+    const targets = active.entries.filter((e) => ids.includes(e.id));
+    const noEmail = targets.filter((e) => !isValidEmail(e.email ?? ""));
+    const ready = targets.filter((e) => isValidEmail(e.email ?? ""));
+    if (ready.length === 0) { setError("Belum ada slot dengan email valid untuk dikirimi undangan."); return; }
+    const summary = ready.map((e) => `${e.nama} <${e.email}> — ${dateLabel(e.tanggal)}, ${timeRangeLabel(e)}`).join("\n");
+    if (!window.confirm(`Kirim undangan email wawancara ke ${ready.length} siswa berikut?\n\n${summary}${noEmail.length ? `\n\n${noEmail.length} slot dilewati karena email belum valid.` : ""}`)) return;
+    setSending(true); setError("");
+    try {
+      const res = await fetch("/api/interview/invite", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardId: active.id, entryIds: ready.map((e) => e.id) }),
+      });
+      const data = (await res.json()) as {
+        configured?: boolean; entries?: InterviewEntryLike[];
+        results?: Array<{ nama: string; status: string; error?: string }>; error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Undangan gagal dikirim.");
+      if (data.entries) setBoards(boards.map((b) => (b.id === active.id ? { ...b, entries: data.entries! } : b)));
+      const sent = (data.results ?? []).filter((r) => r.status === "terkirim").length;
+      const failed = (data.results ?? []).filter((r) => r.status === "gagal");
+      setNotice(data.configured
+        ? `Undangan terkirim ke ${sent} siswa.${failed.length ? ` Gagal: ${failed.map((f) => f.nama).join(", ")}.` : ""}`
+        : "Pengiriman otomatis belum aktif (Resend belum dikonfigurasi) — gunakan tombol Email (mailto) per siswa.");
+      setSelectedIds(new Set());
+    } catch (e) { setError(e instanceof Error ? e.message : "Undangan gagal dikirim."); }
+    finally { setSending(false); }
   };
 
   return (
@@ -976,7 +1023,7 @@ function JadwalWawancara() {
             <select className={inputClass} value={active?.id ?? ""} onChange={(e) => {
               setActiveId(e.target.value);
               const b = boards.find((x) => x.id === e.target.value);
-              if (b) setTitle(b.title);
+              if (b) { setTitle(b.title); setDefaultMeeting(b.default_meeting_link ?? ""); setSelectedIds(new Set()); }
             }}>
               {boards.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}
             </select></label>
@@ -1001,6 +1048,21 @@ function JadwalWawancara() {
               setBoards(boards.filter((b) => b.id !== active.id)); setActiveId("");
             }}>Hapus papan</button>
           </div>
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <label className="min-w-64 flex-1"><span className={labelClass}>Link Zoom/meeting default papan (dipakai bila slot tidak punya link sendiri)</span>
+              <input className={inputClass} value={defaultMeeting} onChange={(e) => setDefaultMeeting(e.target.value)}
+                placeholder="https://zoom.us/j/…" /></label>
+            <button type="button" className={ghostClass} disabled={busy}
+              onClick={() => {
+                if (defaultMeeting.trim() && !isHttpUrl(defaultMeeting)) { setError("Link Zoom default harus berupa URL https://…"); return; }
+                void saveBoard(active.entries);
+              }}>Simpan link default</button>
+          </div>
+          <p className="mt-3 text-xs leading-5 text-muted">
+            {emailConfigured
+              ? "Undangan email otomatis aktif (Resend): isi email siswa/orang tua per slot, centang slotnya, lalu Kirim undangan — isinya nama, tanggal, jam, pewawancara, link Zoom, dan link publik jadwal."
+              : "Undangan email otomatis belum aktif. Aktifkan dengan mengisi RESEND_API_KEY dan EMAIL_FROM di Vercel → Settings → Environment Variables (isi sendiri di sana, jangan kirim API key ke chat), lalu redeploy. Sementara itu pakai tombol Email per siswa (mailto, isi sudah terisi)."}
+          </p>
         </div>
       )}
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1027,6 +1089,10 @@ function JadwalWawancara() {
           <input className={inputClass} value={form.pewawancara} onChange={(e) => setForm({ ...form, pewawancara: e.target.value })} /></label>
         <label><span className={labelClass}>Ruangan / link meeting</span>
           <input className={inputClass} value={form.ruangan} onChange={(e) => setForm({ ...form, ruangan: e.target.value })} placeholder="Ruang 2 atau https://meet…" /></label>
+        <label><span className={labelClass}>Email siswa / orang tua</span>
+          <input type="email" className={inputClass} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="nama@email.com" /></label>
+        <label><span className={labelClass}>Link Zoom slot ini (opsional)</span>
+          <input className={inputClass} value={form.linkMeeting} onChange={(e) => setForm({ ...form, linkMeeting: e.target.value })} placeholder="Kosong = link default papan" /></label>
         <label><span className={labelClass}>Status</span>
           <select className={inputClass} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
             <option>Terjadwal</option><option>Terkonfirmasi</option><option>Selesai</option><option>Reschedule</option><option>Tidak hadir</option>
@@ -1042,13 +1108,23 @@ function JadwalWawancara() {
       {editingEntryId && (
         <button type="button" className={`${ghostClass} mt-3 ml-2`} onClick={() => {
           setEditingEntryId(null);
-          setForm({ nama: "", tanggal: form.tanggal, jamMulai: "", jamSelesai: "", pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal" });
+          setForm({ nama: "", tanggal: form.tanggal, jamMulai: "", jamSelesai: "", pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal", email: "", linkMeeting: "" });
         }}>Batal edit</button>
       )}
       {active && (
         <div className="mt-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <h3 className="text-sm font-bold">Agenda per hari</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold">Agenda per hari</h3>
+              <button type="button" className={btnClass} disabled={sending || selectedIds.size === 0}
+                onClick={() => void sendInvites([...selectedIds])}>
+                <Mail size={14} /> Kirim undangan terpilih ({selectedIds.size})</button>
+              {dayFilter && (
+                <button type="button" className={ghostClass} disabled={sending}
+                  onClick={() => void sendInvites(active.entries.filter((e) => e.tanggal === dayFilter).map((e) => e.id))}>
+                  <Mail size={14} /> Kirim undangan tanggal ini</button>
+              )}
+            </div>
             <label className="flex items-center gap-2 text-xs font-semibold text-muted">Lihat tanggal
               <input type="date" className={`${inputClass} w-auto`} value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} />
               {dayFilter && <button type="button" className="font-bold text-teal" onClick={() => setDayFilter("")}>Semua hari</button>}
@@ -1066,15 +1142,43 @@ function JadwalWawancara() {
               <ul className="mt-2 space-y-2">
                 {group.entries.map((e) => (
                   <li key={e.id} className={`flex items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-sm ${conflictIds.has(e.id) ? "border-amber-300 bg-amber-50" : "border-slate-100"}`}>
-                    <span className="min-w-0">
-                      <span className="mr-2 rounded-full bg-teal/10 px-2 py-0.5 text-xs font-bold text-teal">{timeRangeLabel(e)}</span>
-                      <b>{e.nama}</b>
-                      <span className="text-muted"> · {e.pewawancara} · {e.ruangan} · {e.status}</span>
-                      {conflictIds.has(e.id) && <span className="ml-2 text-xs font-bold text-amber-700">⚠ bentrok</span>}
+                    <span className="flex min-w-0 items-start gap-2">
+                      <input type="checkbox" className="mt-1" aria-label={`Pilih ${e.nama}`}
+                        checked={selectedIds.has(e.id)}
+                        onChange={(ev) => setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (ev.target.checked) next.add(e.id); else next.delete(e.id);
+                          return next;
+                        })} />
+                      <span className="min-w-0">
+                        <span className="mr-2 rounded-full bg-teal/10 px-2 py-0.5 text-xs font-bold text-teal">{timeRangeLabel(e)}</span>
+                        <b>{e.nama}</b>
+                        <span className="text-muted"> · {e.pewawancara} · {e.ruangan} · {e.status}</span>
+                        {conflictIds.has(e.id) && <span className="ml-2 text-xs font-bold text-amber-700">⚠ bentrok</span>}
+                        <span className="block text-xs text-muted">
+                          {e.email ? e.email : "Email belum diisi"}
+                          {meetingLinkOf(e, defaultMeeting) ? " · Zoom siap" : " · Link Zoom belum ada"}
+                          {e.emailStatus === "terkirim" && (
+                            <span className="ml-1 font-bold text-teal">· Undangan terkirim{e.emailSentAt ? ` ${new Date(e.emailSentAt).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>
+                          )}
+                          {e.emailStatus === "gagal" && (
+                            <span className="ml-1 font-bold text-rose-700">· Undangan gagal{e.emailError ? `: ${e.emailError}` : ""}</span>
+                          )}
+                        </span>
+                      </span>
                     </span>
-                    <span className="flex shrink-0 gap-1">
+                    <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                      {emailConfigured ? (
+                        <button type="button" className={ghostClass} disabled={sending || !isValidEmail(e.email ?? "")}
+                          title={isValidEmail(e.email ?? "") ? "Kirim undangan email berisi link Zoom" : "Isi email valid dulu"}
+                          onClick={() => void sendInvites([e.id])}><Mail size={13} /> Kirim undangan</button>
+                      ) : (
+                        <a className={`${ghostClass} ${isValidEmail(e.email ?? "") ? "" : "pointer-events-none opacity-50"}`}
+                          href={isValidEmail(e.email ?? "") ? inviteMailto(e, active.title, publicLink, defaultMeeting) : undefined}>
+                          <Mail size={13} /> Email undangan</a>
+                      )}
                       <button type="button" aria-label="Edit jadwal" className="rounded-lg p-2 text-muted hover:text-teal"
-                        onClick={() => { setEditingEntryId(e.id); setForm({ nama: e.nama, tanggal: e.tanggal, jamMulai: startTime(e), jamSelesai: e.jamSelesai ?? addMinutes(startTime(e), 30), pewawancara: e.pewawancara, ruangan: e.ruangan, status: e.status }); }}>
+                        onClick={() => { setEditingEntryId(e.id); setForm({ nama: e.nama, tanggal: e.tanggal, jamMulai: startTime(e), jamSelesai: e.jamSelesai ?? addMinutes(startTime(e), 30), pewawancara: e.pewawancara, ruangan: e.ruangan, status: e.status, email: e.email ?? "", linkMeeting: e.linkMeeting ?? "" }); }}>
                         <Pencil size={15} /></button>
                       <button type="button" aria-label="Hapus jadwal" className="rounded-lg p-2 text-muted hover:text-rose-700"
                         onClick={() => void saveBoard(active.entries.filter((x) => x.id !== e.id))}>

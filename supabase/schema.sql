@@ -33,6 +33,9 @@ create table if not exists public.interview_boards (
   updated_at timestamptz not null default now()
 );
 alter table public.interview_boards enable row level security;
+-- Link Zoom/meeting default papan; slot dapat menimpa lewat entries[].linkMeeting.
+-- Undangan email per slot: entries[].email, emailStatus, emailSentAt, emailError.
+alter table public.interview_boards add column if not exists default_meeting_link text not null default '';
 
 -- Data siswa bimbel Star Ed: hanya pemilik (owner_email) lewat API server
 -- service role; RLS aktif tanpa policy publik.

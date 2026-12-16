@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase";
 import type { InterviewEntry } from "@/app/api/interview/route";
 import { dateLabel, groupByDay, timeRangeLabel } from "@/lib/interview-schedule";
+import { meetingLinkOf } from "@/lib/interview-invite";
 
 export const dynamic = "force-dynamic";
 
@@ -12,17 +13,19 @@ export default async function JadwalPublikPage({
   const { token } = await params;
   let title = "";
   let entries: InterviewEntry[] = [];
+  let defaultMeetingLink = "";
   let found = false;
   if (/^[A-Za-z0-9_-]{20,64}$/.test(token)) {
     const { data } = await getSupabaseAdmin()
       .from("interview_boards")
-      .select("title,entries")
+      .select("title,entries,default_meeting_link")
       .eq("token", token)
       .maybeSingle();
     if (data) {
       found = true;
       title = data.title as string;
       entries = (data.entries ?? []) as InterviewEntry[];
+      defaultMeetingLink = (data.default_meeting_link as string) ?? "";
     }
   }
   const groups = groupByDay(entries);
@@ -82,8 +85,8 @@ export default async function JadwalPublikPage({
                           <td className="py-2.5 pr-3 font-semibold">{e.nama}</td>
                           <td className="py-2.5 pr-3">{e.pewawancara}</td>
                           <td className="py-2.5 pr-3">
-                            {/^https?:\/\//.test(e.ruangan) ? (
-                              <a className="font-semibold text-teal underline" href={e.ruangan} target="_blank" rel="noreferrer">Buka link</a>
+                            {meetingLinkOf(e, defaultMeetingLink) ? (
+                              <a className="font-semibold text-teal underline" href={meetingLinkOf(e, defaultMeetingLink)} target="_blank" rel="noreferrer">Gabung Zoom</a>
                             ) : e.ruangan}
                           </td>
                           <td className="py-2.5">{e.status}</td>

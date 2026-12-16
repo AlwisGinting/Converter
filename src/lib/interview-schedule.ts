@@ -8,6 +8,14 @@ export interface InterviewEntryLike {
   pewawancara: string;
   ruangan: string;
   status: string;
+  /** Email siswa/orang tua untuk undangan wawancara. */
+  email?: string;
+  /** Link Zoom/meeting khusus slot ini (kosong = pakai default papan). */
+  linkMeeting?: string;
+  /** Status undangan email: "" | "terkirim" | "gagal". */
+  emailStatus?: string;
+  emailSentAt?: string;
+  emailError?: string;
 }
 
 export function startTime(e: InterviewEntryLike): string {
