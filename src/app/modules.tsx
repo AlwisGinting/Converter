@@ -8,6 +8,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import StarEd from "./star-ed";
+import { JadwalKelas, Presensi } from "./star-ed-schedule";
+import { classTimeLabel, dayNameOf, sortClassEntries, type ClassEntry } from "@/lib/class-schedule";
 import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
   sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
@@ -106,6 +108,7 @@ function InterviewCalendar() {
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const [entries, setEntries] = useState<Array<InterviewEntryLike & { boardTitle: string }>>([]);
+  const [classEntries, setClassEntries] = useState<Array<ClassEntry & { boardTitle: string }>>([]);
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selected, setSelected] = useState(todayKey);
   useEffect(() => {
@@ -115,6 +118,13 @@ function InterviewCalendar() {
       .then((data: { boards?: Array<{ title: string; entries: InterviewEntryLike[] }> } | null) => {
         if (!alive || !data?.boards) return;
         setEntries(data.boards.flatMap((b) => (b.entries ?? []).map((e) => ({ ...e, boardTitle: b.title }))));
+      })
+      .catch(() => { /* kalender opsional */ });
+    fetch("/api/class-schedule", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { boards?: Array<{ title: string; entries: ClassEntry[] }> } | null) => {
+        if (!alive || !data?.boards) return;
+        setClassEntries(data.boards.flatMap((b) => (b.entries ?? []).map((e) => ({ ...e, boardTitle: b.title }))));
       })
       .catch(() => { /* kalender opsional */ });
     return () => { alive = false; };
@@ -140,11 +150,12 @@ function InterviewCalendar() {
       `${year}-${String(month + 1).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`),
   ];
   const agenda = byDate.get(selected) ?? [];
+  const classAgenda = sortClassEntries(classEntries.filter((e) => e.hari === dayNameOf(selected)));
   const move = (delta: number) => setCursor(new Date(year, month + delta, 1));
   return (
     <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-2 text-sm font-bold"><CalendarClock className="text-teal" size={17} /> Kalender Jadwal Wawancara</p>
+        <p className="flex items-center gap-2 text-sm font-bold"><CalendarClock className="text-teal" size={17} /> Kalender Jadwal Wawancara & Kelas</p>
         <div className="flex items-center gap-1">
           <button type="button" aria-label="Bulan sebelumnya" className="rounded-lg p-1.5 text-muted hover:text-teal" onClick={() => move(-1)}><ChevronLeft size={16} /></button>
           <span className="min-w-36 text-center text-sm font-bold">
@@ -162,7 +173,7 @@ function InterviewCalendar() {
             className={`relative rounded-xl px-1 py-2 text-sm font-semibold transition ${
               key === selected ? "bg-teal text-white" : key === todayKey ? "bg-teal/10 text-teal" : "hover:bg-slate-50"}`}>
             {Number(key.slice(8))}
-            {(byDate.get(key)?.length ?? 0) > 0 && (
+            {((byDate.get(key)?.length ?? 0) > 0 || classEntries.some((e) => e.hari === dayNameOf(key))) && (
               <span className={`absolute bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${key === selected ? "bg-white" : "bg-teal"}`} />
             )}
           </button>
@@ -170,8 +181,8 @@ function InterviewCalendar() {
       </div>
       <div className="mt-3 border-t border-slate-100 pt-3">
         <p className="text-xs font-bold">{dateLabel(selected)}</p>
-        {agenda.length === 0 ? (
-          <p className="mt-1 text-xs text-muted">Tidak ada jadwal wawancara pada tanggal ini.</p>
+        {agenda.length === 0 && classAgenda.length === 0 ? (
+          <p className="mt-1 text-xs text-muted">Tidak ada jadwal wawancara atau kelas pada tanggal ini.</p>
         ) : (
           <ul className="mt-2 space-y-1.5">
             {agenda.map((e) => (
@@ -183,7 +194,21 @@ function InterviewCalendar() {
             ))}
           </ul>
         )}
-        <a href="#jadwal-wawancara" className="mt-2 inline-block text-xs font-bold text-teal">Kelola jadwal wawancara →</a>
+        {classAgenda.length > 0 && (
+          <ul className="mt-2 space-y-1.5">
+            {classAgenda.map((e) => (
+              <li key={e.id} className="flex flex-wrap items-center gap-x-2 text-xs">
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">{classTimeLabel(e)}</span>
+                <b>{e.kelas}{e.mapel ? ` · ${e.mapel}` : ""}</b>
+                <span className="text-muted">{[e.program, e.pengajar, e.ruangan].filter(Boolean).join(" · ")}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <span className="mt-2 flex gap-4">
+          <a href="#jadwal-wawancara" className="text-xs font-bold text-teal">Kelola jadwal wawancara →</a>
+          <a href="#jadwal-kelas" className="text-xs font-bold text-teal">Kelola jadwal kelas →</a>
+        </span>
       </div>
     </div>
   );
@@ -206,6 +231,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
     ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
     ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
     ["Data Siswa & Kelas", "#data-siswa"], ["Pengumuman & Email", "#pengumuman"],
+    ["Presensi", "#presensi"], ["Jadwal Kelas", "#jadwal-kelas"],
   ] as const;
   return (
     <section aria-label="Ringkasan dashboard" className="mb-8 space-y-4">
@@ -1000,6 +1026,8 @@ export default function Modules({ histories, bank, setBank, previewResults, temp
       <Koreksi />
       <JadwalWawancara />
       <StarEd />
+      <Presensi />
+      <JadwalKelas />
     </div>
   );
 }

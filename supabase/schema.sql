@@ -57,3 +57,41 @@ create index if not exists students_owner_idx on public.students (owner_email, k
 alter table public.students enable row level security;
 revoke all on public.students from anon, authenticated;
 grant all on public.students to service_role;
+
+-- Presensi Star Ed: satu baris per siswa per pertemuan; hanya pemilik
+-- (owner_email) lewat API server service role; RLS aktif tanpa policy publik.
+create table if not exists public.attendance_records (
+  id uuid primary key default gen_random_uuid(),
+  owner_email text not null,
+  student_id uuid references public.students(id) on delete cascade,
+  nama text not null default '',
+  kelas text not null default '',
+  program text not null default '',
+  tanggal date not null,
+  pertemuan text not null default '',
+  mapel text not null default '',
+  status text not null default 'Hadir' check (status in ('Hadir','Izin','Sakit','Alpa')),
+  catatan text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (owner_email, student_id, tanggal, pertemuan)
+);
+create index if not exists attendance_owner_idx on public.attendance_records (owner_email, tanggal desc, kelas);
+alter table public.attendance_records enable row level security;
+revoke all on public.attendance_records from anon, authenticated;
+grant all on public.attendance_records to service_role;
+
+-- Papan jadwal kelas mingguan: dibaca publik hanya lewat token acak di
+-- server (service role); RLS aktif tanpa policy publik.
+create table if not exists public.class_schedule_boards (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique,
+  title text not null default 'Jadwal Kelas Star Ed',
+  owner_email text not null,
+  entries jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.class_schedule_boards enable row level security;
+revoke all on public.class_schedule_boards from anon, authenticated;
+grant all on public.class_schedule_boards to service_role;
