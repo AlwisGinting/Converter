@@ -13,6 +13,7 @@ export default async function Home() {
       initialHistories={[]}
       initialUserEmail={data.user?.email ?? ""}
       isAdmin={access?.role === "admin"}
+      role={access?.role ?? "user"}
     />
   );
 }

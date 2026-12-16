@@ -211,3 +211,18 @@ revoke all on public.registration_forms from anon, authenticated;
 revoke all on public.registrations from anon, authenticated;
 grant all on public.registration_forms to service_role;
 grant all on public.registrations to service_role;
+
+-- Sinkronisasi antar perangkat: Bank Soal, template, rekap nilai, kunci paket.
+-- Satu baris JSON per pemilik per kunci; RLS aktif tanpa policy publik,
+-- akses hanya pemilik (owner_email) lewat API server service role.
+create table if not exists public.user_workspace_data (
+  owner_email text not null,
+  key text not null check (key in ('bank-soal','templates','koreksi','kunci-paket')),
+  data jsonb not null default 'null'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (owner_email, key)
+);
+alter table public.user_workspace_data enable row level security;
+revoke all on public.user_workspace_data from anon, authenticated;
+grant all on public.user_workspace_data to service_role;

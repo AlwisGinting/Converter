@@ -2,6 +2,7 @@
 
 import { Copy, Download, LayoutTemplate, Plus, Save, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { loadSynced, saveSynced } from "@/lib/sync-client";
 import {
   FONT_LABELS,
   TEMPLATE_PRESETS,
@@ -21,18 +22,28 @@ export function useExamTemplates() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    let local: { templates: ExamTemplateConfig[]; activeId: string } | null = null;
     try {
       const raw = localStorage.getItem(TEMPLATES_STORAGE_KEY);
+      const active = localStorage.getItem(ACTIVE_TEMPLATE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as unknown[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setTemplates(parsed.map(sanitizeTemplateConfig));
+          const list = parsed.map(sanitizeTemplateConfig);
+          setTemplates(list);
+          local = { templates: list, activeId: active ?? list[0].id };
         }
       }
-      const active = localStorage.getItem(ACTIVE_TEMPLATE_KEY);
       if (active) setActiveTemplateId(active);
     } catch {}
-    setLoaded(true);
+    // Sinkron antar perangkat; template lokal lama dimigrasi bila server kosong.
+    void loadSynced<{ templates: unknown[]; activeId: string }>("templates", local).then((synced) => {
+      if (synced && Array.isArray(synced.templates) && synced.templates.length > 0) {
+        setTemplates(synced.templates.map(sanitizeTemplateConfig));
+        if (synced.activeId) setActiveTemplateId(synced.activeId);
+      }
+      setLoaded(true);
+    });
   }, []);
 
   useEffect(() => {
@@ -41,6 +52,7 @@ export function useExamTemplates() {
       localStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(templates));
       localStorage.setItem(ACTIVE_TEMPLATE_KEY, activeTemplateId);
     } catch {}
+    saveSynced("templates", { templates, activeId: activeTemplateId });
   }, [templates, activeTemplateId, loaded]);
 
   const activeTemplate =

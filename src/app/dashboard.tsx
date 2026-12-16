@@ -66,10 +66,11 @@ import { createClient } from "@/lib/supabase/client";
 import TemplateEditor, { useExamTemplates } from "@/app/template-editor";
 import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import type { ExamTemplateConfig } from "@/lib/template-config";
+import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
 
 type StepMessage = { type: "progress"; step: number; label: string };
 type HistoryDownloadFormat = "docx" | "pdf";
-type PendingAccount = { id: string; email: string; created_at: string };
+type PendingAccount = { id: string; email: string; created_at: string; role?: string; status?: string };
 type ApprovalAction = "approve" | "reject";
 type StreamMessage =
   | StepMessage
@@ -87,10 +88,12 @@ export default function Dashboard({
   initialHistories,
   initialUserEmail,
   isAdmin,
+  role = "admin",
 }: {
   initialHistories: ConversionHistory[];
   initialUserEmail: string;
   isAdmin: boolean;
+  role?: UserRole;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [outputMode, setOutputMode] = useState<ConversionOutputMode>("separate");
@@ -128,6 +131,8 @@ export default function Dashboard({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [dark, setDark] = useState(false);
+  const [menuQuery, setMenuQuery] = useState("");
+  const [approveRoles, setApproveRoles] = useState<Record<string, "guru" | "staf">>({});
   const { templates, setTemplates, activeTemplate, setActiveTemplateId } = useExamTemplates();
   const { bank, setBank } = useQuestionBank();
   const applyTemplate = (template: ExamTemplateConfig) => {
@@ -230,7 +235,7 @@ export default function Dashboard({
   }, [isAdmin]);
 
   const updatePendingUser = useCallback(
-    async (user: PendingAccount, action: ApprovalAction) => {
+    async (user: PendingAccount, action: ApprovalAction | "setRole") => {
       if (
         action === "reject" &&
         !window.confirm(`Tolak akses akun ${user.email}?`)
@@ -241,14 +246,16 @@ export default function Dashboard({
       setUpdatingPendingUserId(user.id);
       setPendingUsersError("");
       try {
+        const chosenRole = approveRoles[user.id] ?? (user.role === "staf" ? "staf" : "guru");
         const response = await fetch("/api/admin/users", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: user.id, action }),
+          body: JSON.stringify({ userId: user.id, action, role: chosenRole }),
         });
-        const data = (await response.json()) as { error?: string; status?: string };
+        const data = (await response.json()) as { error?: string; status?: string; role?: string };
         if (!response.ok) throw new Error(data.error || "Status akun tidak dapat diperbarui.");
-        setPendingUsers((current) => current.filter((entry) => entry.id !== user.id));
+        setPendingUsers((current) => current.map((entry) =>
+          entry.id === user.id ? { ...entry, status: data.status ?? entry.status, role: data.role ?? chosenRole } : entry));
       } catch (error) {
         setPendingUsersError(
           error instanceof Error ? error.message : "Status akun tidak dapat diperbarui.",
@@ -258,7 +265,7 @@ export default function Dashboard({
         setUpdatingPendingUserId(null);
       }
     },
-    [loadPendingUsers],
+    [loadPendingUsers, approveRoles],
   );
 
   const deleteHistory = useCallback(
@@ -614,36 +621,63 @@ export default function Dashboard({
         )}
       </header>
 
-      <nav aria-label="Modul aplikasi" className="mx-auto flex max-w-7xl flex-wrap items-center gap-2 px-5 pt-5 sm:px-8">
-        {[
-          { href: "#dashboard", label: "Dashboard", icon: LayoutDashboard },
-          { href: "#converter", label: "Converter Soal", icon: FileStack },
-          { href: "#template", label: "Template", icon: LayoutTemplate },
-          { href: "#bank-soal", label: "Bank Soal", icon: Blocks },
-          { href: "#generator", label: "Generator Dokumen", icon: FileText },
-          { href: "#paket-ujian", label: "Paket Ujian", icon: ClipboardListIcon },
-          { href: "#analitik", label: "Laporan & Analitik", icon: BarChart3Icon },
-          { href: "#koreksi", label: "Koreksi & Nilai", icon: GraduationCapIcon },
-          { href: "#jadwal-wawancara", label: "Jadwal Wawancara", icon: CalendarClock },
-          { href: "#data-siswa", label: "Data Siswa & Kelas", icon: Users },
-          { href: "#pengumuman", label: "Pengumuman & Email", icon: Megaphone },
-          { href: "#presensi", label: "Presensi", icon: ClipboardCheck },
-          { href: "#jadwal-kelas", label: "Jadwal Kelas", icon: CalendarRange },
-          { href: "#spp", label: "Pembayaran SPP", icon: Wallet },
-          { href: "#tryout", label: "Try Out & Hasil", icon: Trophy },
-          { href: "#materi", label: "Materi & Tugas", icon: BookOpen },
-          { href: "#pendaftaran", label: "Pendaftaran Siswa", icon: UserPlus },
-          { href: "#riwayat", label: "Riwayat", icon: History },
-          ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
-          { href: "#pengaturan", label: "Pengaturan", icon: Settings },
-        ].map((m) => (
-          <a key={m.href} href={m.href} className="flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
-            <m.icon size={15} /> {m.label}
+      <nav aria-label="Modul aplikasi" className="mx-auto max-w-7xl space-y-3 px-5 pt-5 sm:px-8">
+        <div className="flex flex-wrap items-center gap-2">
+          <a href="#dashboard" className="flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+            <LayoutDashboard size={15} /> Dashboard
           </a>
-        ))}
-        <button type="button" onClick={toggleTheme} aria-pressed={dark} className="ml-auto flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
-          {dark ? <Sun size={15} /> : <Moon size={15} />} {dark ? "Terang" : "Gelap"}
-        </button>
+          <label className="relative min-w-52 flex-1 sm:max-w-xs">
+            <span className="sr-only">Cari menu</span>
+            <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)} placeholder="Cari menu…"
+              className="w-full rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-ink shadow-sm outline-none focus:border-teal" />
+          </label>
+          <span className="rounded-full bg-teal/10 px-3 py-1.5 text-xs font-bold text-teal">Peran: {ROLE_LABELS[role]}</span>
+          <button type="button" onClick={toggleTheme} aria-pressed={dark} className="ml-auto flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+            {dark ? <Sun size={15} /> : <Moon size={15} />} {dark ? "Terang" : "Gelap"}
+          </button>
+        </div>
+        {[
+          { group: "Akademik", items: [
+            { href: "#converter", label: "Converter Soal", icon: FileStack },
+            { href: "#bank-soal", label: "Bank Soal", icon: Blocks },
+            { href: "#paket-ujian", label: "Paket Ujian", icon: ClipboardListIcon },
+            { href: "#tryout", label: "Try Out & Hasil", icon: Trophy },
+            { href: "#koreksi", label: "Koreksi & Nilai", icon: GraduationCapIcon },
+            { href: "#generator", label: "Generator Dokumen", icon: FileText },
+          ]},
+          { group: "Star Ed", items: [
+            { href: "#data-siswa", label: "Data Siswa & Kelas", icon: Users },
+            { href: "#presensi", label: "Presensi", icon: ClipboardCheck },
+            { href: "#jadwal-kelas", label: "Jadwal Kelas", icon: CalendarRange },
+            { href: "#jadwal-wawancara", label: "Jadwal Wawancara", icon: CalendarClock },
+            { href: "#spp", label: "Pembayaran SPP", icon: Wallet },
+            { href: "#materi", label: "Materi & Tugas", icon: BookOpen },
+            { href: "#pendaftaran", label: "Pendaftaran Siswa", icon: UserPlus },
+            { href: "#pengumuman", label: "Pengumuman & Email", icon: Megaphone },
+          ]},
+          { group: "Sistem", items: [
+            { href: "#template", label: "Template", icon: LayoutTemplate },
+            { href: "#riwayat", label: "Riwayat", icon: History },
+            { href: "#analitik", label: "Laporan & Analitik", icon: BarChart3Icon },
+            ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
+            { href: "#pengaturan", label: "Pengaturan", icon: Settings },
+          ]},
+        ].map(({ group, items }) => {
+          const visible = items.filter((m) =>
+            canAccessMenu(role, m.href.slice(1)) &&
+            (!menuQuery.trim() || m.label.toLowerCase().includes(menuQuery.trim().toLowerCase())));
+          if (visible.length === 0) return null;
+          return (
+            <div key={group} className="flex flex-wrap items-center gap-2">
+              <span className="w-20 shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted">{group}</span>
+              {visible.map((m) => (
+                <a key={m.href} href={m.href} className="flex items-center gap-2 rounded-full border border-white/50 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+                  <m.icon size={15} /> {m.label}
+                </a>
+              ))}
+            </div>
+          );
+        })}
       </nav>
       <div id="dashboard" className="mx-auto max-w-7xl px-5 pb-16 pt-9 sm:px-8 sm:pt-12">
         <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
@@ -666,7 +700,8 @@ export default function Dashboard({
           </div>
         </section>
 
-        <DashboardSummary histories={histories} bank={bank} pendingCount={pendingUsers.length} isAdmin={isAdmin} />
+        <DashboardSummary histories={histories} bank={bank} pendingCount={pendingUsers.filter((u) => u.status === "pending").length} isAdmin={isAdmin} role={role} />
+        {canAccessMenu(role, "converter") && (
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
           <form id="converter" onSubmit={onSubmit} className="space-y-6 scroll-mt-24">
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
@@ -1076,7 +1111,7 @@ export default function Dashboard({
                   <div>
                     <h2 className="text-lg font-bold">Inbox Persetujuan Akun</h2>
                     <p className="mt-1 text-sm text-muted">
-                      Tinjau akun baru yang menunggu akses.
+                      Setujui akun baru dan atur perannya: Guru (akademik, presensi, jadwal, materi) atau Staf (siswa, SPP, pendaftaran, pengumuman). Admin penuh.
                     </p>
                   </div>
                   <button
@@ -1099,43 +1134,49 @@ export default function Dashboard({
                 )}
                 {pendingUsers.length === 0 ? (
                   <p className="mt-5 rounded-2xl bg-slate-50 px-4 py-5 text-center text-sm text-muted">
-                    {isLoadingPendingUsers
-                      ? "Memuat akun pending..."
-                      : "Tidak ada akun yang menunggu persetujuan."}
+                    {isLoadingPendingUsers ? "Memuat akun..." : "Belum ada akun lain yang terdaftar."}
                   </p>
                 ) : (
                   <ul className="mt-5 space-y-3">
                     {pendingUsers.map((pendingUser) => (
-                      <li
-                        key={pendingUser.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-100 p-3"
-                      >
-                        <span className="min-w-0 break-all text-sm font-medium text-slate-800">
-                          {pendingUser.email}
+                      <li key={pendingUser.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-100 p-3">
+                        <span className="min-w-0">
+                          <span className="block break-all text-sm font-medium text-slate-800">{pendingUser.email}</span>
+                          <span className="text-xs text-muted">
+                            Status: {pendingUser.status ?? "pending"} · Peran: {pendingUser.role === "staf" ? "Staf" : pendingUser.role === "guru" ? "Guru" : "Belum ditentukan"}
+                          </span>
                         </span>
-                        <span className="flex shrink-0 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void updatePendingUser(pendingUser, "approve")}
-                            disabled={updatingPendingUserId !== null}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-                          >
-                            {updatingPendingUserId === pendingUser.id ? (
-                              <LoaderCircle className="size-3.5 animate-spin" />
-                            ) : (
-                              <Check size={14} />
-                            )}
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void updatePendingUser(pendingUser, "reject")}
-                            disabled={updatingPendingUserId !== null}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50"
-                          >
-                            <X size={14} />
-                            Tolak
-                          </button>
+                        <span className="flex shrink-0 flex-wrap items-center gap-2">
+                          <label className="sr-only" htmlFor={`role-${pendingUser.id}`}>Peran {pendingUser.email}</label>
+                          <select id={`role-${pendingUser.id}`}
+                            value={approveRoles[pendingUser.id] ?? (pendingUser.role === "staf" ? "staf" : "guru")}
+                            onChange={(e) => setApproveRoles((cur) => ({ ...cur, [pendingUser.id]: e.target.value as "guru" | "staf" }))}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold">
+                            <option value="guru">Guru</option>
+                            <option value="staf">Staf</option>
+                          </select>
+                          {pendingUser.status === "pending" ? (
+                            <>
+                              <button type="button" onClick={() => void updatePendingUser(pendingUser, "approve")}
+                                disabled={updatingPendingUserId !== null}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                                {updatingPendingUserId === pendingUser.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check size={14} />}
+                                Approve
+                              </button>
+                              <button type="button" onClick={() => void updatePendingUser(pendingUser, "reject")}
+                                disabled={updatingPendingUserId !== null}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50">
+                                <X size={14} /> Tolak
+                              </button>
+                            </>
+                          ) : (
+                            <button type="button" onClick={() => void updatePendingUser(pendingUser, "setRole")}
+                              disabled={updatingPendingUserId !== null}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                              {updatingPendingUserId === pendingUser.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check size={14} />}
+                              Simpan peran
+                            </button>
+                          )}
                         </span>
                       </li>
                     ))}
@@ -1210,7 +1251,8 @@ export default function Dashboard({
             </section>
           </aside>
         </div>
-        {previewResults.length > 0 && (
+        )}
+        {previewResults.length > 0 && canAccessMenu(role, "converter") && (
           <PreviewEditor
             results={previewResults}
             updateExam={updatePreviewExam}
@@ -1219,6 +1261,7 @@ export default function Dashboard({
           />
         )}
       </div>
+        {canAccessMenu(role, "template") && (
         <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
           <TemplateEditor
             templates={templates}
@@ -1231,10 +1274,11 @@ export default function Dashboard({
             }}
           />
         </div>
-        <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} />
+        )}
+        <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} role={role} />
         <section id="pengaturan" className="mx-auto mb-16 mt-10 max-w-7xl rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24">
           <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
-          <p className="mt-2 text-sm leading-6 text-muted">Semua modul project besar sudah aktif: Dashboard, Converter Soal, Template, Bank Soal, Generator Dokumen, Paket Ujian, Laporan &amp; Analitik, Koreksi &amp; Nilai, Jadwal Wawancara, Data Siswa, Pengumuman, Presensi, Jadwal Kelas, Pembayaran SPP, Try Out & Hasil, Materi & Tugas, Pendaftaran Siswa, Riwayat{isAdmin ? ", dan Admin" : ""}. Tema terang/gelap diatur lewat tombol tema di navigasi atas. Data Bank Soal, template, dan rekap nilai tersimpan di browser ini.</p>
+          <p className="mt-2 text-sm leading-6 text-muted">Semua modul project besar sudah aktif: Dashboard, Converter Soal, Template, Bank Soal, Generator Dokumen, Paket Ujian, Laporan &amp; Analitik, Koreksi &amp; Nilai, Jadwal Wawancara, Data Siswa, Pengumuman, Presensi, Jadwal Kelas, Pembayaran SPP, Try Out & Hasil, Materi & Tugas, Pendaftaran Siswa, Riwayat{isAdmin ? ", dan Admin" : ""}. Tema terang/gelap diatur lewat tombol tema di navigasi atas. Data Bank Soal, template, dan rekap nilai tersinkron antar perangkat lewat Supabase (cache browser untuk offline). Peran akun Anda: {ROLE_LABELS[role]}.</p>
           <button type="button" onClick={toggleTheme} className="mt-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
             {dark ? <Sun size={15} /> : <Moon size={15} />} Ganti ke tema {dark ? "terang" : "gelap"}
           </button>

@@ -11,6 +11,8 @@ import StarEd from "./star-ed";
 import { JadwalKelas, Presensi } from "./star-ed-schedule";
 import { MateriTugas, PembayaranSpp, PendaftaranSiswa, TryOutHasil } from "./star-ed-more";
 import { classTimeLabel, dayNameOf, sortClassEntries, type ClassEntry } from "@/lib/class-schedule";
+import { loadSynced, saveSynced, saveSyncedNow } from "@/lib/sync-client";
+import { canAccessMenu, type UserRole } from "@/lib/auth";
 import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
   sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
@@ -42,14 +44,23 @@ function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toS
 export function useQuestionBank() {
   const [bank, setBank] = useState<BankQuestion[]>([]);
   useEffect(() => {
+    let local: BankQuestion[] | null = null;
     try {
       const raw = localStorage.getItem(BANK_KEY);
-      if (raw) setBank(JSON.parse(raw) as BankQuestion[]);
+      if (raw) { local = JSON.parse(raw) as BankQuestion[]; setBank(local); }
     } catch { /* abaikan */ }
+    // Sinkron antar perangkat; data lokal lama dimigrasi bila server kosong.
+    void loadSynced<BankQuestion[]>("bank-soal", local).then((synced) => {
+      if (Array.isArray(synced)) {
+        setBank(synced);
+        try { localStorage.setItem(BANK_KEY, JSON.stringify(synced)); } catch { /* abaikan */ }
+      }
+    });
   }, []);
   const update = (next: BankQuestion[]) => {
     setBank(next);
     try { localStorage.setItem(BANK_KEY, JSON.stringify(next)); } catch { /* abaikan */ }
+    saveSynced("bank-soal", next);
   };
   return { bank, setBank: update };
 }
@@ -215,8 +226,67 @@ function InterviewCalendar() {
   );
 }
 
-export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
-  histories: ConversionHistory[]; bank: BankQuestion[]; pendingCount: number; isAdmin: boolean;
+/* ---------------- Pengingat hari ini ---------------- */
+
+interface Reminders {
+  today: string; dayName: string; month: string;
+  wawancaraHariIni: Array<{ nama: string; jam: string; jamSelesai: string; pewawancara: string; ruangan: string }>;
+  kelasHariIni: Array<{ kelas: string; mapel: string; pengajar: string; ruangan: string; jamMulai: string; jamSelesai: string }>;
+  sppBelumLunas: Array<{ nama: string; kelas: string; sisa: number; status: string }>;
+  sppTotalSisa: number;
+  tugasMendekati: Array<{ title: string; mapel: string; tenggat: string; kelas: string }>;
+  pendaftarBaru: Array<{ nama: string; kelas_tujuan: string; program: string }>;
+}
+
+function TodayReminders({ role }: { role: UserRole }) {
+  const [data, setData] = useState<Reminders | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/reminders", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: Reminders | null) => { if (alive) setData(d); })
+      .catch(() => { /* pengingat opsional */ });
+    return () => { alive = false; };
+  }, []);
+  if (!data) return null;
+  const rp = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
+  const blocks: Array<{ title: string; href: string; lines: string[] }> = [];
+  if (canAccessMenu(role, "jadwal-wawancara") && data.wawancaraHariIni.length)
+    blocks.push({ title: `Wawancara hari ini (${data.wawancaraHariIni.length})`, href: "#jadwal-wawancara",
+      lines: data.wawancaraHariIni.slice(0, 5).map((e) => `${e.jam}${e.jamSelesai ? `–${e.jamSelesai}` : ""} · ${e.nama}${e.pewawancara ? ` · ${e.pewawancara}` : ""}${e.ruangan ? ` · ${e.ruangan}` : ""}`) });
+  if (canAccessMenu(role, "jadwal-kelas") && data.kelasHariIni.length)
+    blocks.push({ title: `Kelas hari ${data.dayName} (${data.kelasHariIni.length} sesi)`, href: "#jadwal-kelas",
+      lines: data.kelasHariIni.slice(0, 5).map((e) => `${e.jamMulai}${e.jamSelesai ? `–${e.jamSelesai}` : ""} · ${e.kelas}${e.mapel ? ` · ${e.mapel}` : ""}${e.pengajar ? ` · ${e.pengajar}` : ""}`) });
+  if (canAccessMenu(role, "spp") && data.sppBelumLunas.length)
+    blocks.push({ title: `SPP belum lunas bulan ini (${data.sppBelumLunas.length} siswa · sisa ${rp(data.sppTotalSisa)})`, href: "#spp",
+      lines: data.sppBelumLunas.slice(0, 5).map((e) => `${e.nama}${e.kelas ? ` · ${e.kelas}` : ""} · sisa ${rp(e.sisa)}`) });
+  if (canAccessMenu(role, "materi") && data.tugasMendekati.length)
+    blocks.push({ title: `Tugas mendekati tenggat (${data.tugasMendekati.length})`, href: "#materi",
+      lines: data.tugasMendekati.slice(0, 5).map((e) => `${e.tenggat} · ${e.title}${e.kelas ? ` · Kelas ${e.kelas}` : ""}`) });
+  if (canAccessMenu(role, "pendaftaran") && data.pendaftarBaru.length)
+    blocks.push({ title: `Pendaftar baru (${data.pendaftarBaru.length})`, href: "#pendaftaran",
+      lines: data.pendaftarBaru.slice(0, 5).map((e) => `${e.nama}${e.kelas_tujuan ? ` · Kelas ${e.kelas_tujuan}` : ""}${e.program ? ` · ${e.program}` : ""}`) });
+  return (
+    <div className="rounded-3xl border border-amber-200/80 bg-amber-50/60 p-4 shadow-card">
+      <p className="text-sm font-bold">Pengingat hari ini · {data.dayName}, {data.today}</p>
+      {blocks.length === 0
+        ? <p className="mt-1 text-xs text-muted">Tidak ada jadwal, tunggakan, tenggat, atau pendaftar baru yang perlu perhatian hari ini.</p>
+        : <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {blocks.map((b) => (
+              <a key={b.title} href={b.href} className="rounded-2xl bg-white p-3 shadow-sm">
+                <p className="text-xs font-bold text-teal">{b.title}</p>
+                <ul className="mt-1.5 space-y-1 text-xs text-muted">
+                  {b.lines.map((line, i) => <li key={i} className="truncate">{line}</li>)}
+                </ul>
+              </a>
+            ))}
+          </div>}
+    </div>
+  );
+}
+
+export function DashboardSummary({ histories, bank, pendingCount, isAdmin, role = "admin" }: {
+  histories: ConversionHistory[]; bank: BankQuestion[]; pendingCount: number; isAdmin: boolean; role?: UserRole;
 }) {
   const totalPg = histories.reduce((s, h) => s + (h.total_pg || 0), 0);
   const totalEsai = histories.reduce((s, h) => s + (h.total_essay || 0), 0);
@@ -227,14 +297,14 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
     { label: "Soal di Bank Soal", value: bank.length, icon: Database, href: "#bank-soal" },
     ...(isAdmin ? [{ label: "Menunggu persetujuan", value: pendingCount, icon: GraduationCap, href: "#admin" }] : []),
   ];
-  const shortcuts = [
+  const shortcuts = ([
     ["Converter Soal", "#converter"], ["Template", "#template"], ["Bank Soal", "#bank-soal"],
     ["Pembayaran SPP", "#spp"], ["Try Out & Hasil", "#tryout"], ["Materi & Tugas", "#materi"], ["Pendaftaran Siswa", "#pendaftaran"],
     ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
     ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
     ["Data Siswa & Kelas", "#data-siswa"], ["Pengumuman & Email", "#pengumuman"],
     ["Presensi", "#presensi"], ["Jadwal Kelas", "#jadwal-kelas"],
-  ] as const;
+  ] as const).filter(([, href]) => canAccessMenu(role, href.slice(1)));
   return (
     <section aria-label="Ringkasan dashboard" className="mb-8 space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -252,7 +322,8 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
           <a key={href} href={href} className="rounded-full border border-white/50 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm">{label}</a>
         ))}
       </div>
-      <InterviewCalendar />
+      <TodayReminders role={role} />
+      {(canAccessMenu(role, "jadwal-wawancara") || canAccessMenu(role, "jadwal-kelas")) && <InterviewCalendar />}
       {histories.length > 0 && (
         <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
           <p className="text-sm font-bold">Aktivitas terakhir</p>
@@ -333,7 +404,7 @@ function BankSoal({ bank, setBank, previewResults }: {
   return (
     <section id="bank-soal" className={sectionClass}>
       <div className="flex items-center gap-3"><Database className="text-teal" size={20} /><h2 className="text-lg font-bold">Bank Soal</h2></div>
-      <p className="mt-1 text-sm text-muted">Simpan soal per mapel, topik, dan tingkat kesulitan. Tersimpan di browser ini; soal dari hasil konversi bisa diimpor langsung.</p>
+      <p className="mt-1 text-sm text-muted">Simpan soal per mapel, topik, dan tingkat kesulitan. Tersinkron antar perangkat; soal dari hasil konversi bisa diimpor langsung.</p>
       {notice && <p className="mt-3 rounded-xl bg-teal/10 px-3 py-2 text-xs font-semibold text-teal">{notice}</p>}
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label><span className={labelClass}>Tipe</span>
@@ -553,7 +624,7 @@ function PaketUjian({ bank, template }: { bank: BankQuestion[]; template: ExamTe
         essay: keys.map((k, i) => ({ nomor: i + 1, pertanyaan: `Soal ${k.nomor}: ${k.jawaban}` })),
         kunci_jawaban: keys,
       }, template, { docx: true, pdf: false });
-      try { localStorage.setItem(LAST_KEY, keys.filter((k) => /^[A-E]$/.test(k.jawaban)).map((k) => k.jawaban).join("")); } catch { /* abaikan */ }
+      try { const lastKey = keys.filter((k) => /^[A-E]$/.test(k.jawaban)).map((k) => k.jawaban).join(""); localStorage.setItem(LAST_KEY, lastKey); void saveSyncedNow("kunci-paket", lastKey); } catch { /* abaikan */ }
       setDone(`Paket berisi ${pg.length} PG dan ${esai.length} esai berhasil dibuat, beserta kunci jawaban terpisah. Kunci PG juga tersimpan untuk menu Koreksi & Nilai.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Paket gagal dibuat.");
@@ -668,17 +739,25 @@ function Koreksi() {
   const [rows, setRows] = useState<GradeRow[]>([{ id: uid(), nama: "", jawaban: "" }]);
   const [notice, setNotice] = useState("");
   useEffect(() => {
+    let local: { key: string; rows: GradeRow[] } | null = null;
     try {
       const raw = localStorage.getItem(GRADE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { key: string; rows: GradeRow[] };
-        setKey(parsed.key); setRows(parsed.rows.length ? parsed.rows : rows);
+        local = JSON.parse(raw) as { key: string; rows: GradeRow[] };
+        setKey(local.key); if (local.rows.length) setRows(local.rows);
       }
     } catch { /* abaikan */ }
+    void loadSynced<{ key: string; rows: GradeRow[] }>("koreksi", local).then((synced) => {
+      if (synced && typeof synced.key === "string" && Array.isArray(synced.rows)) {
+        setKey(synced.key); if (synced.rows.length) setRows(synced.rows);
+        try { localStorage.setItem(GRADE_KEY, JSON.stringify(synced)); } catch { /* abaikan */ }
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const persist = (nextKey: string, nextRows: GradeRow[]) => {
     try { localStorage.setItem(GRADE_KEY, JSON.stringify({ key: nextKey, rows: nextRows })); } catch { /* abaikan */ }
+    saveSynced("koreksi", { key: nextKey, rows: nextRows });
   };
   const clean = (s: string) => s.toUpperCase().replace(/[^A-E]/g, "");
   const keyClean = clean(key);
@@ -706,18 +785,20 @@ function Koreksi() {
   return (
     <section id="koreksi" className={sectionClass}>
       <div className="flex items-center gap-3"><GraduationCap className="text-teal" size={20} /><h2 className="text-lg font-bold">Koreksi &amp; Nilai</h2></div>
-      <p className="mt-1 text-sm text-muted">Masukkan kunci jawaban PG (mis. ABCDE…), lalu jawaban tiap siswa. Skor dan nilai 0–100 dihitung otomatis dan tersimpan di browser.</p>
+      <p className="mt-1 text-sm text-muted">Masukkan kunci jawaban PG (mis. ABCDE…), lalu jawaban tiap siswa. Skor dan nilai 0–100 dihitung otomatis dan tersinkron antar perangkat.</p>
       {notice && <p className="mt-3 rounded-xl bg-teal/10 px-3 py-2 text-xs font-semibold text-teal">{notice}</p>}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="min-w-64 flex-1"><span className={labelClass}>Kunci jawaban ({keyClean.length} soal)</span>
           <input className={`${inputClass} uppercase tracking-widest`} value={key} placeholder="ABCDEABCDE"
             onChange={(e) => { setKey(e.target.value); persist(e.target.value, rows); }} /></label>
         <button type="button" className={ghostClass} onClick={() => {
-          try {
-            const last = localStorage.getItem(LAST_KEY) ?? "";
+          void (async () => {
+            let last = "";
+            try { last = localStorage.getItem(LAST_KEY) ?? ""; } catch { /* abaikan */ }
+            if (!last) last = (await loadSynced<string>("kunci-paket", null)) ?? "";
             if (last) { setKey(last); persist(last, rows); setNotice("Kunci dari paket ujian terakhir dimuat."); }
             else setNotice("Belum ada kunci paket ujian tersimpan. Buat paket dulu di menu Paket Ujian.");
-          } catch { setNotice("Kunci tersimpan tidak bisa dibaca."); }
+          })();
         }}>Pakai kunci paket terakhir</button>
       </div>
       <div className="mt-4 space-y-2">
@@ -1012,28 +1093,30 @@ function JadwalWawancara() {
 
 /* ---------------- Gabungan modul ---------------- */
 
-export default function Modules({ histories, bank, setBank, previewResults, template }: {
+export default function Modules({ histories, bank, setBank, previewResults, template, role = "admin" }: {
   histories: ConversionHistory[];
   bank: BankQuestion[];
   setBank: (b: BankQuestion[]) => void;
   previewResults: PreviewDocumentResult[];
   template: ExamTemplateConfig;
+  role?: UserRole;
 }) {
+  const can = (menu: string) => canAccessMenu(role, menu);
   return (
     <div className="mx-auto mb-10 max-w-7xl space-y-6 px-5 sm:px-8">
-      <BankSoal bank={bank} setBank={setBank} previewResults={previewResults} />
-      <GeneratorDokumen template={template} />
-      <PaketUjian bank={bank} template={template} />
-      <Analitik histories={histories} bank={bank} />
-      <Koreksi />
-      <JadwalWawancara />
-      <StarEd />
-      <Presensi />
-      <JadwalKelas />
-      <PembayaranSpp />
-      <TryOutHasil bank={bank} />
-      <MateriTugas />
-      <PendaftaranSiswa />
+      {can("bank-soal") && <BankSoal bank={bank} setBank={setBank} previewResults={previewResults} />}
+      {can("generator") && <GeneratorDokumen template={template} />}
+      {can("paket-ujian") && <PaketUjian bank={bank} template={template} />}
+      {can("analitik") && <Analitik histories={histories} bank={bank} />}
+      {can("koreksi") && <Koreksi />}
+      {can("jadwal-wawancara") && <JadwalWawancara />}
+      {(can("data-siswa") || can("pengumuman")) && <StarEd />}
+      {can("presensi") && <Presensi />}
+      {can("jadwal-kelas") && <JadwalKelas />}
+      {can("spp") && <PembayaranSpp />}
+      {can("tryout") && <TryOutHasil bank={bank} />}
+      {can("materi") && <MateriTugas />}
+      {can("pendaftaran") && <PendaftaranSiswa />}
     </div>
   );
 }

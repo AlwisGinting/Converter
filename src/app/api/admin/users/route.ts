@@ -26,7 +26,7 @@ export async function GET(): Promise<NextResponse> {
 
   try {
     const client = getSupabaseAdmin();
-    const pendingUsers: { id: string; email: string; created_at: string }[] = [];
+    const pendingUsers: { id: string; email: string; created_at: string; role: string; status: string }[] = [];
     for (let page = 1; page <= 100; page += 1) {
       const { data, error } = await client.auth.admin.listUsers({
         page,
@@ -36,11 +36,13 @@ export async function GET(): Promise<NextResponse> {
 
       for (const user of data.users) {
         const access = getAccountAccess(user.email, user.app_metadata);
-        if (access.role === "user" && access.status === "pending" && user.email) {
+        if (user.email && !isAdminEmail(user.email)) {
           pendingUsers.push({
             id: user.id,
             email: user.email,
             created_at: user.created_at,
+            role: access.role,
+            status: access.status,
           });
         }
       }
@@ -72,10 +74,11 @@ export async function PATCH(request: Request): Promise<NextResponse> {
   if (!body || typeof body !== "object") {
     return NextResponse.json({ error: "Permintaan tidak valid." }, { status: 400 });
   }
-  const { userId, action } = body as { userId?: unknown; action?: unknown };
+  const { userId, action, role } = body as { userId?: unknown; action?: unknown; role?: unknown };
   if (
     typeof userId !== "string" ||
-    (action !== "approve" && action !== "reject")
+    (action !== "approve" && action !== "reject" && action !== "setRole") ||
+    (role !== undefined && role !== "guru" && role !== "staf")
   ) {
     return NextResponse.json(
       { error: "userId dan action approve/reject wajib diisi." },
@@ -98,20 +101,22 @@ export async function PATCH(request: Request): Promise<NextResponse> {
       );
     }
     const access = getAccountAccess(target.email, target.app_metadata);
-    if (access.status !== "pending") {
+    if (action !== "setRole" && access.status !== "pending") {
       return NextResponse.json(
         { error: "Akun ini sudah tidak menunggu persetujuan." },
         { status: 409 },
       );
     }
-
-    const status = action === "approve" ? "approved" : "rejected";
+    const nextRole = role === "staf" ? "staf" : role === "guru" ? "guru"
+      : access.role === "staf" ? "staf" : "guru";
+    const status = action === "approve" ? "approved"
+      : action === "reject" ? "rejected" : access.status;
     const { error: updateError } = await client.auth.admin.updateUserById(userId, {
-      app_metadata: { ...target.app_metadata, role: "user", status },
+      app_metadata: { ...target.app_metadata, role: nextRole, status },
     });
     if (updateError) throw new Error(updateError.message);
 
-    return NextResponse.json({ userId, status });
+    return NextResponse.json({ userId, status, role: nextRole });
   } catch (error) {
     console.error("Failed to update pending user.", error);
     return NextResponse.json(

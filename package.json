@@ -21,7 +21,7 @@
     "googleapis": "^190.0.0",
     "lucide-react": "^0.468.0",
     "mathml2omml": "^0.5.0",
-    "next": "^16.4.6",
+    "next": "^16.5.2",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "pizzip": "^3.2.0",
