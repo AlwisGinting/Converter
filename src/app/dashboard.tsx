@@ -30,6 +30,10 @@ import {
   Sun,
   Blocks,
   LayoutTemplate,
+  ClipboardList as ClipboardListIcon,
+  BarChart3 as BarChart3Icon,
+  GraduationCap as GraduationCapIcon,
+  CalendarClock,
 } from "lucide-react";
 import {
   FormEvent,
@@ -52,6 +56,7 @@ import type {
 } from "@/lib/types";
 import { createClient } from "@/lib/supabase/client";
 import TemplateEditor, { useExamTemplates } from "@/app/template-editor";
+import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 
 type StepMessage = { type: "progress"; step: number; label: string };
@@ -116,6 +121,7 @@ export default function Dashboard({
   const inputRef = useRef<HTMLInputElement>(null);
   const [dark, setDark] = useState(false);
   const { templates, setTemplates, activeTemplate, setActiveTemplateId } = useExamTemplates();
+  const { bank, setBank } = useQuestionBank();
   const applyTemplate = (template: ExamTemplateConfig) => {
     setActiveTemplateId(template.id);
     setColumns(template.columns);
@@ -605,6 +611,12 @@ export default function Dashboard({
           { href: "#dashboard", label: "Dashboard", icon: LayoutDashboard },
           { href: "#converter", label: "Converter Soal", icon: FileStack },
           { href: "#template", label: "Template", icon: LayoutTemplate },
+          { href: "#bank-soal", label: "Bank Soal", icon: Blocks },
+          { href: "#generator", label: "Generator Dokumen", icon: FileText },
+          { href: "#paket-ujian", label: "Paket Ujian", icon: ClipboardListIcon },
+          { href: "#analitik", label: "Laporan & Analitik", icon: BarChart3Icon },
+          { href: "#koreksi", label: "Koreksi & Nilai", icon: GraduationCapIcon },
+          { href: "#jadwal-wawancara", label: "Jadwal Wawancara", icon: CalendarClock },
           { href: "#riwayat", label: "Riwayat", icon: History },
           ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
           { href: "#pengaturan", label: "Pengaturan", icon: Settings },
@@ -638,6 +650,7 @@ export default function Dashboard({
           </div>
         </section>
 
+        <DashboardSummary histories={histories} bank={bank} pendingCount={pendingUsers.length} isAdmin={isAdmin} />
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
           <form id="converter" onSubmit={onSubmit} className="space-y-6 scroll-mt-24">
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7">
@@ -1202,17 +1215,13 @@ export default function Dashboard({
             }}
           />
         </div>
+        <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} />
         <section id="pengaturan" className="mx-auto mb-16 mt-10 max-w-7xl rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24">
-          <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Modul berikutnya</h2></div>
-          <p className="mt-2 text-sm leading-6 text-muted">Fondasi project besar sudah siap: Converter Soal adalah modul pertama. Fitur baru akan ditambahkan sebagai modul terpisah di navigasi ini tanpa mengganggu converter, riwayat, dan admin yang sudah berjalan. Pengaturan tema terang/gelap ada di tombol tema di atas.</p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            {["Bank Soal", "Generator Dokumen", "Laporan & Analitik"].map((name) => (
-              <div key={name} className="rounded-2xl border border-dashed border-slate-300 p-4">
-                <p className="text-sm font-semibold">{name}</p>
-                <p className="mt-1 text-xs text-muted">Segera hadir — tempat modul sudah disiapkan.</p>
-              </div>
-            ))}
-          </div>
+          <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
+          <p className="mt-2 text-sm leading-6 text-muted">Semua modul project besar sudah aktif: Dashboard, Converter Soal, Template, Bank Soal, Generator Dokumen, Paket Ujian, Laporan &amp; Analitik, Koreksi &amp; Nilai, Jadwal Wawancara, Riwayat{isAdmin ? ", dan Admin" : ""}. Tema terang/gelap diatur lewat tombol tema di navigasi atas. Data Bank Soal, template, dan rekap nilai tersimpan di browser ini.</p>
+          <button type="button" onClick={toggleTheme} className="mt-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm">
+            {dark ? <Sun size={15} /> : <Moon size={15} />} Ganti ke tema {dark ? "terang" : "gelap"}
+          </button>
         </section>
     </main>
   );

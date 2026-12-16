@@ -20,3 +20,16 @@ alter table public.conversion_histories enable row level security;
 
 revoke all on public.conversion_histories from anon, authenticated;
 grant all on public.conversion_histories to service_role;
+
+-- Papan jadwal wawancara: dibaca publik hanya lewat token acak di server
+-- (service role); RLS aktif tanpa policy publik.
+create table if not exists public.interview_boards (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique,
+  title text not null default 'Jadwal Wawancara',
+  owner_email text not null,
+  entries jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.interview_boards enable row level security;

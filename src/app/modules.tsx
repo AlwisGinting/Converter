@@ -1,0 +1,814 @@
+"use client";
+
+import {
+  BarChart3, BookOpenCheck, ClipboardList, Database, Download, FilePlus2,
+  CalendarClock, GraduationCap, Layers, Pencil, Plus, Search, Shuffle, Trash2, X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
+import type { ExamTemplateConfig } from "@/lib/template-config";
+
+export interface BankQuestion {
+  id: string;
+  type: "pg" | "esai";
+  mapel: string;
+  topik: string;
+  kesulitan: "Mudah" | "Sedang" | "Sulit";
+  pertanyaan: string;
+  opsi: string[];
+  kunci: string;
+  createdAt: string;
+}
+
+const BANK_KEY = "nusadoc-bank-soal";
+const GRADE_KEY = "nusadoc-koreksi-nilai";
+const LAST_KEY = "nusadoc-kunci-paket-terakhir";
+const inputClass = "w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-ink outline-none focus:border-teal";
+const labelClass = "mb-1 block text-xs font-semibold text-muted";
+const btnClass = "inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50";
+const ghostClass = "inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm disabled:opacity-50";
+const sectionClass = "rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24";
+
+function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
+
+export function useQuestionBank() {
+  const [bank, setBank] = useState<BankQuestion[]>([]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(BANK_KEY);
+      if (raw) setBank(JSON.parse(raw) as BankQuestion[]);
+    } catch { /* abaikan */ }
+  }, []);
+  const update = (next: BankQuestion[]) => {
+    setBank(next);
+    try { localStorage.setItem(BANK_KEY, JSON.stringify(next)); } catch { /* abaikan */ }
+  };
+  return { bank, setBank: update };
+}
+
+function downloadBase64(base64: string, filename: string, mime: string) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+interface ExamPayload {
+  judul_dokumen: string;
+  mata_pelajaran: string;
+  pilihan_ganda: Array<Record<string, unknown>>;
+  essay: Array<Record<string, unknown>>;
+  kunci_jawaban?: Array<{ nomor: number; jawaban: string }>;
+}
+
+async function renderExam(exam: ExamPayload, template: ExamTemplateConfig, formats: { docx: boolean; pdf: boolean }) {
+  const response = await fetch("/api/render-docx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      exam, columns: template.columns, paperSize: template.paperSize,
+      outputFormats: formats, saveToGoogleDrive: false, downloadDirect: true,
+      title: exam.judul_dokumen, template, sourceFilename: exam.judul_dokumen,
+    }),
+  });
+  const data = (await response.json()) as {
+    result?: { docxBase64?: string; pdfBase64?: string; docxFilename?: string; pdfFilename?: string };
+    error?: string;
+  };
+  if (!response.ok || !data.result) throw new Error(data.error || "Dokumen gagal dibuat.");
+  if (formats.docx && data.result.docxBase64) {
+    downloadBase64(data.result.docxBase64, data.result.docxFilename || `${exam.judul_dokumen}.docx`,
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  }
+  if (formats.pdf && data.result.pdfBase64) {
+    downloadBase64(data.result.pdfBase64, data.result.pdfFilename || `${exam.judul_dokumen}.pdf`, "application/pdf");
+  }
+}
+
+function pgPayload(q: BankQuestion, nomor: number, opsi: string[]) {
+  return {
+    nomor, pertanyaan: q.pertanyaan,
+    opsi_a: opsi[0] ?? "", opsi_b: opsi[1] ?? "", opsi_c: opsi[2] ?? "",
+    opsi_d: opsi[3] ?? "", opsi_e: opsi[4] || undefined,
+  };
+}
+
+/* ---------------- Dashboard ringkasan ---------------- */
+
+export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
+  histories: ConversionHistory[]; bank: BankQuestion[]; pendingCount: number; isAdmin: boolean;
+}) {
+  const totalPg = histories.reduce((s, h) => s + (h.total_pg || 0), 0);
+  const totalEsai = histories.reduce((s, h) => s + (h.total_essay || 0), 0);
+  const cards = [
+    { label: "Dokumen dikonversi", value: histories.length, icon: Layers, href: "#riwayat" },
+    { label: "Soal PG terkonversi", value: totalPg, icon: ClipboardList, href: "#converter" },
+    { label: "Soal esai terkonversi", value: totalEsai, icon: BookOpenCheck, href: "#converter" },
+    { label: "Soal di Bank Soal", value: bank.length, icon: Database, href: "#bank-soal" },
+    ...(isAdmin ? [{ label: "Menunggu persetujuan", value: pendingCount, icon: GraduationCap, href: "#admin" }] : []),
+  ];
+  const shortcuts = [
+    ["Converter Soal", "#converter"], ["Template", "#template"], ["Bank Soal", "#bank-soal"],
+    ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
+    ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
+  ] as const;
+  return (
+    <section aria-label="Ringkasan dashboard" className="mb-8 space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {cards.map((c) => (
+          <a key={c.label} href={c.href} className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
+            <c.icon className="text-teal" size={20} />
+            <p className="mt-2 text-2xl font-bold">{c.value}</p>
+            <p className="text-xs text-muted">{c.label}</p>
+          </a>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-muted">Jalan pintas:</span>
+        {shortcuts.map(([label, href]) => (
+          <a key={href} href={href} className="rounded-full border border-white/50 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm">{label}</a>
+        ))}
+      </div>
+      {histories.length > 0 && (
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <p className="text-sm font-bold">Aktivitas terakhir</p>
+          <ul className="mt-2 space-y-1 text-xs text-muted">
+            {histories.slice(0, 5).map((h) => (
+              <li key={h.id} className="flex justify-between gap-3">
+                <span className="truncate">{h.document_title}</span>
+                <span className="shrink-0">{new Date(h.created_at).toLocaleDateString("id-ID")} · {h.total_pg} PG · {h.total_essay} esai</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ---------------- Bank Soal ---------------- */
+
+const emptyForm = { type: "pg" as "pg" | "esai", mapel: "", topik: "", kesulitan: "Sedang" as BankQuestion["kesulitan"], pertanyaan: "", opsi: ["", "", "", ""], kunci: "A" };
+
+function BankSoal({ bank, setBank, previewResults }: {
+  bank: BankQuestion[]; setBank: (b: BankQuestion[]) => void; previewResults: PreviewDocumentResult[];
+}) {
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [filterMapel, setFilterMapel] = useState("");
+  const [filterType, setFilterType] = useState("");
+  const [filterKesulitan, setFilterKesulitan] = useState("");
+  const [notice, setNotice] = useState("");
+  const mapels = useMemo(() => [...new Set(bank.map((q) => q.mapel).filter(Boolean))], [bank]);
+  const filtered = bank.filter((q) =>
+    (!query || `${q.pertanyaan} ${q.topik} ${q.mapel}`.toLowerCase().includes(query.toLowerCase())) &&
+    (!filterMapel || q.mapel === filterMapel) &&
+    (!filterType || q.type === filterType) &&
+    (!filterKesulitan || q.kesulitan === filterKesulitan));
+
+  const save = () => {
+    if (!form.pertanyaan.trim()) { setNotice("Pertanyaan wajib diisi."); return; }
+    const item: BankQuestion = {
+      id: editingId ?? uid(), type: form.type, mapel: form.mapel.trim() || "Umum",
+      topik: form.topik.trim(), kesulitan: form.kesulitan, pertanyaan: form.pertanyaan.trim(),
+      opsi: form.type === "pg" ? form.opsi.map((o) => o.trim()) : [],
+      kunci: form.kunci.trim().toUpperCase(), createdAt: new Date().toISOString(),
+    };
+    setBank(editingId ? bank.map((q) => (q.id === editingId ? { ...item, createdAt: q.createdAt } : q)) : [item, ...bank]);
+    setForm(emptyForm); setEditingId(null); setNotice(editingId ? "Soal diperbarui." : "Soal ditambahkan ke Bank Soal.");
+  };
+
+  const importPreview = () => {
+    const imported: BankQuestion[] = [];
+    for (const result of previewResults) {
+      if (!result.exam) continue;
+      const mapel = result.exam.mata_pelajaran || "Umum";
+      const keyMap = new Map((result.exam.kunci_jawaban ?? []).map((k) => [k.nomor, k.jawaban]));
+      for (const q of result.exam.pilihan_ganda) {
+        imported.push({
+          id: uid(), type: "pg", mapel, topik: result.exam.judul_dokumen, kesulitan: "Sedang",
+          pertanyaan: q.pertanyaan,
+          opsi: [q.opsi_a, q.opsi_b, q.opsi_c, q.opsi_d, q.opsi_e ?? ""].filter((o, i) => i < 4 || o),
+          kunci: (keyMap.get(q.nomor) ?? "").toUpperCase(), createdAt: new Date().toISOString(),
+        });
+      }
+      for (const q of result.exam.essay) {
+        imported.push({
+          id: uid(), type: "esai", mapel, topik: result.exam.judul_dokumen, kesulitan: "Sedang",
+          pertanyaan: q.pertanyaan, opsi: [], kunci: keyMap.get(q.nomor) ?? "",
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+    if (imported.length === 0) { setNotice("Belum ada hasil pratinjau konversi untuk diimpor. Konversi file dulu lewat menu Converter Soal."); return; }
+    setBank([...imported, ...bank]);
+    setNotice(`${imported.length} soal diimpor dari hasil konversi ke Bank Soal.`);
+  };
+
+  return (
+    <section id="bank-soal" className={sectionClass}>
+      <div className="flex items-center gap-3"><Database className="text-teal" size={20} /><h2 className="text-lg font-bold">Bank Soal</h2></div>
+      <p className="mt-1 text-sm text-muted">Simpan soal per mapel, topik, dan tingkat kesulitan. Tersimpan di browser ini; soal dari hasil konversi bisa diimpor langsung.</p>
+      {notice && <p className="mt-3 rounded-xl bg-teal/10 px-3 py-2 text-xs font-semibold text-teal">{notice}</p>}
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label><span className={labelClass}>Tipe</span>
+          <select className={inputClass} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as "pg" | "esai" })}>
+            <option value="pg">Pilihan Ganda</option><option value="esai">Esai</option>
+          </select></label>
+        <label><span className={labelClass}>Mata pelajaran</span>
+          <input className={inputClass} value={form.mapel} onChange={(e) => setForm({ ...form, mapel: e.target.value })} placeholder="Matematika" /></label>
+        <label><span className={labelClass}>Topik</span>
+          <input className={inputClass} value={form.topik} onChange={(e) => setForm({ ...form, topik: e.target.value })} placeholder="Aljabar" /></label>
+        <label><span className={labelClass}>Kesulitan</span>
+          <select className={inputClass} value={form.kesulitan} onChange={(e) => setForm({ ...form, kesulitan: e.target.value as BankQuestion["kesulitan"] })}>
+            <option>Mudah</option><option>Sedang</option><option>Sulit</option>
+          </select></label>
+      </div>
+      <label className="mt-3 block"><span className={labelClass}>Pertanyaan</span>
+        <textarea className={`${inputClass} min-h-20`} value={form.pertanyaan} onChange={(e) => setForm({ ...form, pertanyaan: e.target.value })} /></label>
+      {form.type === "pg" && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {form.opsi.map((opsi, i) => (
+            <label key={i}><span className={labelClass}>Opsi {"ABCD"[i]}</span>
+              <input className={inputClass} value={opsi} onChange={(e) => {
+                const next = [...form.opsi]; next[i] = e.target.value; setForm({ ...form, opsi: next });
+              }} /></label>
+          ))}
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="w-40"><span className={labelClass}>{form.type === "pg" ? "Kunci (A-D)" : "Kunci / pedoman"}</span>
+          <input className={inputClass} value={form.kunci} onChange={(e) => setForm({ ...form, kunci: e.target.value })} /></label>
+        <button type="button" className={btnClass} onClick={save}><Plus size={14} /> {editingId ? "Simpan perubahan" : "Tambah soal"}</button>
+        {editingId && <button type="button" className={ghostClass} onClick={() => { setForm(emptyForm); setEditingId(null); }}><X size={14} /> Batal edit</button>}
+        <button type="button" className={ghostClass} onClick={importPreview}><Download size={14} /> Impor dari hasil konversi</button>
+      </div>
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="relative"><Search className="absolute left-3 top-2.5 text-muted" size={15} />
+          <input className={`${inputClass} pl-9`} placeholder="Cari soal…" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <select className={inputClass} value={filterMapel} onChange={(e) => setFilterMapel(e.target.value)}>
+          <option value="">Semua mapel</option>{mapels.map((m) => <option key={m}>{m}</option>)}
+        </select>
+        <select className={inputClass} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
+          <option value="">Semua tipe</option><option value="pg">Pilihan Ganda</option><option value="esai">Esai</option>
+        </select>
+        <select className={inputClass} value={filterKesulitan} onChange={(e) => setFilterKesulitan(e.target.value)}>
+          <option value="">Semua kesulitan</option><option>Mudah</option><option>Sedang</option><option>Sulit</option>
+        </select>
+      </div>
+      <p className="mt-3 text-xs text-muted">{filtered.length} dari {bank.length} soal</p>
+      <ul className="mt-2 space-y-2">
+        {filtered.slice(0, 50).map((q) => (
+          <li key={q.id} className="rounded-2xl border border-slate-100 p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-teal">{q.mapel}{q.topik ? ` · ${q.topik}` : ""} · {q.type === "pg" ? "PG" : "Esai"} · {q.kesulitan}{q.kunci ? ` · Kunci ${q.kunci}` : ""}</p>
+                <p className="mt-1 text-sm">{q.pertanyaan}</p>
+                {q.type === "pg" && <p className="mt-1 text-xs text-muted">{q.opsi.map((o, i) => `${"ABCDE"[i]}. ${o}`).join("   ")}</p>}
+              </div>
+              <div className="flex shrink-0 gap-1">
+                <button type="button" aria-label="Edit soal" className="rounded-lg p-2 text-muted hover:text-teal"
+                  onClick={() => { setEditingId(q.id); setForm({ type: q.type, mapel: q.mapel, topik: q.topik, kesulitan: q.kesulitan, pertanyaan: q.pertanyaan, opsi: [...q.opsi, "", "", "", ""].slice(0, 4), kunci: q.kunci || "A" }); }}>
+                  <Pencil size={15} /></button>
+                <button type="button" aria-label="Hapus soal" className="rounded-lg p-2 text-muted hover:text-rose-700"
+                  onClick={() => setBank(bank.filter((x) => x.id !== q.id))}><Trash2 size={15} /></button>
+              </div>
+            </div>
+          </li>
+        ))}
+        {filtered.length === 0 && <li className="rounded-2xl border border-dashed border-slate-300 p-4 text-sm text-muted">Belum ada soal. Tambahkan manual atau impor dari hasil konversi.</li>}
+      </ul>
+    </section>
+  );
+}
+
+/* ---------------- Generator Dokumen ---------------- */
+
+const docTypes = {
+  lpj: { label: "LPJ Kegiatan", fields: [["kegiatan", "Nama kegiatan"], ["waktu", "Waktu pelaksanaan"], ["tempat", "Tempat"], ["peserta", "Jumlah peserta"], ["anggaran", "Realisasi anggaran"], ["penanggung", "Penanggung jawab"]] },
+  surat: { label: "Surat Resmi", fields: [["nomor", "Nomor surat"], ["tujuan", "Ditujukan kepada"], ["perihal", "Perihal"], ["isi", "Isi surat"], ["penanda", "Nama penanda tangan"], ["jabatan", "Jabatan"]] },
+  rpp: { label: "RPP / Modul Ajar", fields: [["mapel", "Mata pelajaran"], ["kelas", "Kelas / fase"], ["materi", "Materi pokok"], ["tujuan", "Tujuan pembelajaran"], ["kegiatan", "Langkah kegiatan"], ["asesmen", "Asesmen"]] },
+  hadir: { label: "Daftar Hadir", fields: [["acara", "Nama acara"], ["waktu", "Hari / tanggal"], ["tempat", "Tempat"], ["peserta", "Daftar peserta (satu per baris)"]] },
+} as const;
+type DocType = keyof typeof docTypes;
+
+function GeneratorDokumen({ template }: { template: ExamTemplateConfig }) {
+  const [type, setType] = useState<DocType>("lpj");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+
+  const generate = async (formats: { docx: boolean; pdf: boolean }) => {
+    setBusy(true); setError(""); setDone("");
+    try {
+      const def = docTypes[type];
+      const lines: string[] = [];
+      for (const [key, label] of def.fields) {
+        const value = (values[key] ?? "").trim();
+        if (!value) continue;
+        if (type === "hadir" && key === "peserta") {
+          lines.push("Daftar peserta:");
+          value.split("\n").filter(Boolean).forEach((name, i) => lines.push(`${i + 1}. ${name.trim()} — Tanda tangan: ............`));
+        } else if (key === "isi" || key === "kegiatan" || key === "tujuan") {
+          lines.push(`${label}:`, value);
+        } else {
+          lines.push(`${label}: ${value}`);
+        }
+      }
+      if (lines.length === 0) throw new Error("Isi setidaknya satu kolom dulu.");
+      const title = `${def.label}${values.kegiatan || values.acara || values.materi ? ` - ${values.kegiatan || values.acara || values.materi}` : ""}`;
+      await renderExam({
+        judul_dokumen: title, mata_pelajaran: values.mapel ?? "",
+        pilihan_ganda: [],
+        essay: lines.map((text, i) => ({ nomor: i + 1, pertanyaan: text })),
+      }, template, formats);
+      setDone(`Dokumen ${def.label} berhasil dibuat dan diunduh.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Dokumen gagal dibuat.");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <section id="generator" className={sectionClass}>
+      <div className="flex items-center gap-3"><FilePlus2 className="text-teal" size={20} /><h2 className="text-lg font-bold">Generator Dokumen</h2></div>
+      <p className="mt-1 text-sm text-muted">Buat LPJ, surat, RPP, atau daftar hadir dari form isian. Hasil memakai template aktif dan bisa diunduh sebagai DOCX/PDF.</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(Object.keys(docTypes) as DocType[]).map((key) => (
+          <button key={key} type="button" onClick={() => setType(key)}
+            className={type === key ? btnClass : ghostClass}>{docTypes[key].label}</button>
+        ))}
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        {docTypes[type].fields.map(([key, label]) => (
+          <label key={key} className={key === "isi" || key === "kegiatan" || key === "peserta" ? "sm:col-span-2" : ""}>
+            <span className={labelClass}>{label}</span>
+            {key === "isi" || key === "kegiatan" || key === "tujuan" || (type === "hadir" && key === "peserta") ? (
+              <textarea className={`${inputClass} min-h-24`} value={values[key] ?? ""}
+                onChange={(e) => setValues({ ...values, [key]: e.target.value })} />
+            ) : (
+              <input className={inputClass} value={values[key] ?? ""}
+                onChange={(e) => setValues({ ...values, [key]: e.target.value })} />
+            )}
+          </label>
+        ))}
+      </div>
+      {error && <p className="mt-3 text-xs font-semibold text-rose-700">{error}</p>}
+      {done && <p className="mt-3 text-xs font-semibold text-teal">{done}</p>}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" className={btnClass} disabled={busy} onClick={() => void generate({ docx: true, pdf: true })}>
+          <Download size={14} /> {busy ? "Membuat…" : "Unduh DOCX + PDF"}</button>
+        <button type="button" className={ghostClass} disabled={busy} onClick={() => void generate({ docx: true, pdf: false })}>DOCX saja</button>
+        <button type="button" className={ghostClass} disabled={busy} onClick={() => void generate({ docx: false, pdf: true })}>PDF saja</button>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------- Pembuat Paket Ujian ---------------- */
+
+function shuffle<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function PaketUjian({ bank, template }: { bank: BankQuestion[]; template: ExamTemplateConfig }) {
+  const [title, setTitle] = useState("Paket Ujian");
+  const [mapel, setMapel] = useState("");
+  const [countPg, setCountPg] = useState(10);
+  const [countEsai, setCountEsai] = useState(5);
+  const [shuffleQuestions, setShuffleQuestions] = useState(true);
+  const [shuffleOptions, setShuffleOptions] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const pool = bank.filter((q) => !mapel || q.mapel === mapel);
+  const mapels = useMemo(() => [...new Set(bank.map((q) => q.mapel).filter(Boolean))], [bank]);
+
+  const build = async () => {
+    setBusy(true); setError(""); setDone("");
+    try {
+      let pg = pool.filter((q) => q.type === "pg");
+      let esai = pool.filter((q) => q.type === "esai");
+      if (selected.size > 0) {
+        pg = pg.filter((q) => selected.has(q.id));
+        esai = esai.filter((q) => selected.has(q.id));
+      } else {
+        pg = (shuffleQuestions ? shuffle(pg) : pg).slice(0, countPg);
+        esai = (shuffleQuestions ? shuffle(esai) : esai).slice(0, countEsai);
+      }
+      if (pg.length + esai.length === 0) throw new Error("Tidak ada soal terpilih. Isi Bank Soal dulu atau longgarkan filter mapel.");
+      if (shuffleQuestions && selected.size > 0) { pg = shuffle(pg); esai = shuffle(esai); }
+      const keys: Array<{ nomor: number; jawaban: string }> = [];
+      const pgPayloads = pg.map((q, i) => {
+        let opsi = q.opsi.filter(Boolean);
+        let kunci = q.kunci;
+        if (shuffleOptions && opsi.length > 1 && /^[A-E]$/.test(kunci)) {
+          const correct = opsi["ABCDE".indexOf(kunci)];
+          opsi = shuffle(opsi);
+          kunci = "ABCDE"[opsi.indexOf(correct)] ?? kunci;
+        }
+        keys.push({ nomor: i + 1, jawaban: kunci || "-" });
+        return pgPayload(q, i + 1, opsi);
+      });
+      esai.forEach((q, i) => keys.push({ nomor: pg.length + i + 1, jawaban: q.kunci || "-" }));
+      await renderExam({
+        judul_dokumen: title.trim() || "Paket Ujian", mata_pelajaran: mapel,
+        pilihan_ganda: pgPayloads,
+        essay: esai.map((q, i) => ({ nomor: i + 1, pertanyaan: q.pertanyaan })),
+      }, template, { docx: true, pdf: true });
+      await renderExam({
+        judul_dokumen: `Kunci Jawaban - ${title.trim() || "Paket Ujian"}`, mata_pelajaran: mapel,
+        pilihan_ganda: [],
+        essay: keys.map((k, i) => ({ nomor: i + 1, pertanyaan: `Soal ${k.nomor}: ${k.jawaban}` })),
+        kunci_jawaban: keys,
+      }, template, { docx: true, pdf: false });
+      try { localStorage.setItem(LAST_KEY, keys.filter((k) => /^[A-E]$/.test(k.jawaban)).map((k) => k.jawaban).join("")); } catch { /* abaikan */ }
+      setDone(`Paket berisi ${pg.length} PG dan ${esai.length} esai berhasil dibuat, beserta kunci jawaban terpisah. Kunci PG juga tersimpan untuk menu Koreksi & Nilai.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Paket gagal dibuat.");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <section id="paket-ujian" className={sectionClass}>
+      <div className="flex items-center gap-3"><ClipboardList className="text-teal" size={20} /><h2 className="text-lg font-bold">Pembuat Paket Ujian</h2></div>
+      <p className="mt-1 text-sm text-muted">Rakit naskah dari Bank Soal. Centang soal tertentu, atau biarkan kosong untuk diambil otomatis sesuai jumlah. Hasil: naskah DOCX+PDF dan kunci jawaban terpisah.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label><span className={labelClass}>Judul paket</span>
+          <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label><span className={labelClass}>Mapel</span>
+          <select className={inputClass} value={mapel} onChange={(e) => setMapel(e.target.value)}>
+            <option value="">Semua mapel</option>{mapels.map((m) => <option key={m}>{m}</option>)}
+          </select></label>
+        <label><span className={labelClass}>Jumlah PG (otomatis)</span>
+          <input type="number" min={0} className={inputClass} value={countPg} onChange={(e) => setCountPg(Number(e.target.value))} /></label>
+        <label><span className={labelClass}>Jumlah esai (otomatis)</span>
+          <input type="number" min={0} className={inputClass} value={countEsai} onChange={(e) => setCountEsai(Number(e.target.value))} /></label>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-4 text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={shuffleQuestions} onChange={(e) => setShuffleQuestions(e.target.checked)} /> Acak urutan soal</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={shuffleOptions} onChange={(e) => setShuffleOptions(e.target.checked)} /> Acak opsi jawaban (kunci menyesuaikan)</label>
+      </div>
+      <p className="mt-3 text-xs text-muted">{pool.length} soal tersedia{selected.size > 0 ? ` · ${selected.size} dicentang manual` : " · mode otomatis"}</p>
+      <ul className="mt-2 max-h-64 space-y-1 overflow-auto pr-1">
+        {pool.slice(0, 100).map((q) => (
+          <li key={q.id}>
+            <label className="flex items-start gap-2 rounded-xl border border-slate-100 px-3 py-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={selected.has(q.id)} onChange={(e) => {
+                const next = new Set(selected);
+                if (e.target.checked) next.add(q.id); else next.delete(q.id);
+                setSelected(next);
+              }} />
+              <span><span className="text-xs font-semibold text-teal">{q.type === "pg" ? "PG" : "Esai"} · {q.mapel} · </span>{q.pertanyaan}</span>
+            </label>
+          </li>
+        ))}
+        {pool.length === 0 && <li className="text-sm text-muted">Bank Soal masih kosong untuk filter ini.</li>}
+      </ul>
+      {error && <p className="mt-3 text-xs font-semibold text-rose-700">{error}</p>}
+      {done && <p className="mt-3 text-xs font-semibold text-teal">{done}</p>}
+      <button type="button" className={`${btnClass} mt-4`} disabled={busy} onClick={() => void build()}>
+        <Shuffle size={14} /> {busy ? "Membuat paket…" : "Buat naskah + kunci jawaban"}</button>
+    </section>
+  );
+}
+
+/* ---------------- Laporan & Analitik ---------------- */
+
+function Bars({ title, data }: { title: string; data: Array<[string, number]> }) {
+  const max = Math.max(1, ...data.map(([, v]) => v));
+  return (
+    <div className="rounded-2xl border border-slate-100 p-4">
+      <p className="text-sm font-bold">{title}</p>
+      <div className="mt-3 space-y-2">
+        {data.map(([label, value]) => (
+          <div key={label} className="flex items-center gap-2 text-xs">
+            <span className="w-28 shrink-0 truncate text-muted">{label}</span>
+            <span className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
+              <span className="block h-full rounded-full bg-teal" style={{ width: `${(value / max) * 100}%` }} />
+            </span>
+            <span className="w-8 shrink-0 text-right font-semibold">{value}</span>
+          </div>
+        ))}
+        {data.length === 0 && <p className="text-xs text-muted">Belum ada data.</p>}
+      </div>
+    </div>
+  );
+}
+
+function Analitik({ histories, bank }: { histories: ConversionHistory[]; bank: BankQuestion[] }) {
+  const byMonth = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const h of histories) {
+      const key = new Date(h.created_at).toLocaleDateString("id-ID", { month: "short", year: "2-digit" });
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return [...map.entries()].slice(-8);
+  }, [histories]);
+  const countBy = (fn: (q: BankQuestion) => string) => {
+    const map = new Map<string, number>();
+    for (const q of bank) map.set(fn(q), (map.get(fn(q)) ?? 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  };
+  const totalPg = histories.reduce((s, h) => s + (h.total_pg || 0), 0);
+  const totalEsai = histories.reduce((s, h) => s + (h.total_essay || 0), 0);
+  return (
+    <section id="analitik" className={sectionClass}>
+      <div className="flex items-center gap-3"><BarChart3 className="text-teal" size={20} /><h2 className="text-lg font-bold">Laporan &amp; Analitik</h2></div>
+      <p className="mt-1 text-sm text-muted">
+        {histories.length} dokumen dikonversi · {totalPg} soal PG · {totalEsai} soal esai · {bank.length} soal di Bank Soal
+        ({bank.filter((q) => q.type === "pg").length} PG, {bank.filter((q) => q.type === "esai").length} esai).
+      </p>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        <Bars title="Konversi per bulan" data={byMonth} />
+        <Bars title="Bank Soal per mapel" data={countBy((q) => q.mapel || "Umum")} />
+        <Bars title="Bank Soal per kesulitan" data={countBy((q) => q.kesulitan)} />
+      </div>
+    </section>
+  );
+}
+
+/* ---------------- Koreksi & Nilai ---------------- */
+
+interface GradeRow { id: string; nama: string; jawaban: string }
+
+function Koreksi() {
+  const [key, setKey] = useState("");
+  const [rows, setRows] = useState<GradeRow[]>([{ id: uid(), nama: "", jawaban: "" }]);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(GRADE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { key: string; rows: GradeRow[] };
+        setKey(parsed.key); setRows(parsed.rows.length ? parsed.rows : rows);
+      }
+    } catch { /* abaikan */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const persist = (nextKey: string, nextRows: GradeRow[]) => {
+    try { localStorage.setItem(GRADE_KEY, JSON.stringify({ key: nextKey, rows: nextRows })); } catch { /* abaikan */ }
+  };
+  const clean = (s: string) => s.toUpperCase().replace(/[^A-E]/g, "");
+  const keyClean = clean(key);
+  const score = (jawaban: string) => {
+    const ans = clean(jawaban);
+    if (!keyClean) return { benar: 0, nilai: 0 };
+    let benar = 0;
+    for (let i = 0; i < keyClean.length; i++) if (ans[i] === keyClean[i]) benar++;
+    return { benar, nilai: Math.round((benar / keyClean.length) * 100) };
+  };
+  const scored = rows.filter((r) => r.nama.trim() || r.jawaban.trim());
+  const average = scored.length ? Math.round(scored.reduce((s, r) => s + score(r.jawaban).nilai, 0) / scored.length) : 0;
+
+  const exportCsv = () => {
+    const lines = ["Nama,Benar,Total,Nilai", ...scored.map((r) => {
+      const s = score(r.jawaban);
+      return `"${r.nama.replace(/"/g, '""')}",${s.benar},${keyClean.length},${s.nilai}`;
+    })];
+    const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "rekap-nilai.csv"; document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <section id="koreksi" className={sectionClass}>
+      <div className="flex items-center gap-3"><GraduationCap className="text-teal" size={20} /><h2 className="text-lg font-bold">Koreksi &amp; Nilai</h2></div>
+      <p className="mt-1 text-sm text-muted">Masukkan kunci jawaban PG (mis. ABCDE…), lalu jawaban tiap siswa. Skor dan nilai 0–100 dihitung otomatis dan tersimpan di browser.</p>
+      {notice && <p className="mt-3 rounded-xl bg-teal/10 px-3 py-2 text-xs font-semibold text-teal">{notice}</p>}
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <label className="min-w-64 flex-1"><span className={labelClass}>Kunci jawaban ({keyClean.length} soal)</span>
+          <input className={`${inputClass} uppercase tracking-widest`} value={key} placeholder="ABCDEABCDE"
+            onChange={(e) => { setKey(e.target.value); persist(e.target.value, rows); }} /></label>
+        <button type="button" className={ghostClass} onClick={() => {
+          try {
+            const last = localStorage.getItem(LAST_KEY) ?? "";
+            if (last) { setKey(last); persist(last, rows); setNotice("Kunci dari paket ujian terakhir dimuat."); }
+            else setNotice("Belum ada kunci paket ujian tersimpan. Buat paket dulu di menu Paket Ujian.");
+          } catch { setNotice("Kunci tersimpan tidak bisa dibaca."); }
+        }}>Pakai kunci paket terakhir</button>
+      </div>
+      <div className="mt-4 space-y-2">
+        {rows.map((row, i) => {
+          const s = score(row.jawaban);
+          return (
+            <div key={row.id} className="grid items-end gap-2 sm:grid-cols-[1fr_1.4fr_auto_auto]">
+              <label><span className={labelClass}>Nama siswa {i + 1}</span>
+                <input className={inputClass} value={row.nama} onChange={(e) => {
+                  const next = rows.map((r) => (r.id === row.id ? { ...r, nama: e.target.value } : r));
+                  setRows(next); persist(key, next);
+                }} /></label>
+              <label><span className={labelClass}>Jawaban</span>
+                <input className={`${inputClass} uppercase tracking-widest`} value={row.jawaban} placeholder="ABCDE…"
+                  onChange={(e) => {
+                    const next = rows.map((r) => (r.id === row.id ? { ...r, jawaban: e.target.value } : r));
+                    setRows(next); persist(key, next);
+                  }} /></label>
+              <p className="pb-2 text-sm font-bold">{keyClean ? `${s.benar}/${keyClean.length} · Nilai ${s.nilai}` : "-"}</p>
+              <button type="button" aria-label="Hapus baris" className="mb-1 rounded-lg p-2 text-muted hover:text-rose-700"
+                onClick={() => { const next = rows.filter((r) => r.id !== row.id); setRows(next); persist(key, next); }}>
+                <Trash2 size={15} /></button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" className={ghostClass} onClick={() => setRows([...rows, { id: uid(), nama: "", jawaban: "" }])}>
+          <Plus size={14} /> Tambah siswa</button>
+        <button type="button" className={btnClass} disabled={!keyClean || scored.length === 0} onClick={exportCsv}>
+          <Download size={14} /> Ekspor rekap CSV</button>
+        {scored.length > 0 && keyClean && <span className="text-sm text-muted">Rata-rata kelas: <b className="text-ink">{average}</b> dari {scored.length} siswa</span>}
+      </div>
+    </section>
+  );
+}
+
+
+/* ---------------- Penjadwalan Wawancara ---------------- */
+
+interface InterviewBoard {
+  id: string; token: string; title: string;
+  entries: Array<{ id: string; nama: string; tanggal: string; jam: string; pewawancara: string; ruangan: string; status: string }>;
+  updated_at: string;
+}
+
+function JadwalWawancara() {
+  const [boards, setBoards] = useState<InterviewBoard[]>([]);
+  const [activeId, setActiveId] = useState<string>("");
+  const [title, setTitle] = useState("Jadwal Wawancara Persiapan Ujian");
+  const [form, setForm] = useState({ nama: "", tanggal: "", jam: "", pewawancara: "", ruangan: "", status: "Terjadwal" });
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const active = boards.find((b) => b.id === activeId) ?? boards[0];
+  const publicLink = active && typeof window !== "undefined" ? `${window.location.origin}/jadwal/${active.token}` : "";
+
+  const load = async () => {
+    try {
+      const res = await fetch("/api/interview", { cache: "no-store" });
+      const data = (await res.json()) as { boards?: InterviewBoard[]; error?: string };
+      if (!res.ok) throw new Error(data.error || "Jadwal tidak dapat dimuat.");
+      setBoards(data.boards ?? []);
+      if (data.boards?.[0]) { setActiveId(data.boards[0].id); setTitle(data.boards[0].title); }
+    } catch (e) { setError(e instanceof Error ? e.message : "Jadwal tidak dapat dimuat."); }
+  };
+  useEffect(() => { void load(); }, []);
+
+  const createBoard = async () => {
+    setBusy(true); setError("");
+    try {
+      const res = await fetch("/api/interview", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, entries: [] }),
+      });
+      const data = (await res.json()) as { board?: InterviewBoard; error?: string };
+      if (!res.ok || !data.board) throw new Error(data.error || "Papan jadwal gagal dibuat.");
+      setBoards([data.board, ...boards]); setActiveId(data.board.id);
+      setNotice("Papan jadwal dibuat. Salin link publiknya untuk dibagikan ke siswa.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Papan jadwal gagal dibuat."); }
+    finally { setBusy(false); }
+  };
+
+  const saveBoard = async (entries: InterviewBoard["entries"], extra: Record<string, unknown> = {}) => {
+    if (!active) return;
+    setBusy(true); setError("");
+    try {
+      const res = await fetch("/api/interview", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: active.id, title, entries, ...extra }),
+      });
+      const data = (await res.json()) as { board?: InterviewBoard; error?: string };
+      if (!res.ok || !data.board) throw new Error(data.error || "Jadwal gagal disimpan.");
+      setBoards(boards.map((b) => (b.id === data.board!.id ? data.board! : b)));
+      setNotice(extra.regenerateToken ? "Link publik diganti. Link lama tidak berlaku lagi." : "Jadwal tersimpan dan link publik langsung terupdate.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Jadwal gagal disimpan."); }
+    finally { setBusy(false); }
+  };
+
+  const saveEntry = () => {
+    if (!active) { setError("Buat papan jadwal dulu."); return; }
+    if (!form.nama.trim()) { setError("Nama siswa wajib diisi."); return; }
+    const entry = { id: editingEntryId ?? uid(), ...form };
+    const entries = editingEntryId
+      ? active.entries.map((e) => (e.id === editingEntryId ? entry : e))
+      : [...active.entries, entry];
+    setForm({ nama: "", tanggal: form.tanggal, jam: "", pewawancara: form.pewawancara, ruangan: form.ruangan, status: "Terjadwal" });
+    setEditingEntryId(null);
+    void saveBoard(entries);
+  };
+
+  return (
+    <section id="jadwal-wawancara" className={sectionClass}>
+      <div className="flex items-center gap-3"><CalendarClock className="text-teal" size={20} /><h2 className="text-lg font-bold">Penjadwalan Wawancara</h2></div>
+      <p className="mt-1 text-sm text-muted">
+        Buat jadwal wawancara persiapan ujian siswa, lalu bagikan link publiknya. Siswa membuka link tanpa login dan hanya bisa melihat (read-only); yang bisa mengedit hanya akun yang login di sini.
+      </p>
+      {notice && <p className="mt-3 rounded-xl bg-teal/10 px-3 py-2 text-xs font-semibold text-teal">{notice}</p>}
+      {error && <p className="mt-3 text-xs font-semibold text-rose-700">{error}</p>}
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <label className="min-w-64 flex-1"><span className={labelClass}>Judul papan jadwal</span>
+          <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        {boards.length > 0 && (
+          <label><span className={labelClass}>Papan aktif</span>
+            <select className={inputClass} value={active?.id ?? ""} onChange={(e) => {
+              setActiveId(e.target.value);
+              const b = boards.find((x) => x.id === e.target.value);
+              if (b) setTitle(b.title);
+            }}>
+              {boards.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}
+            </select></label>
+        )}
+        <button type="button" className={btnClass} disabled={busy} onClick={() => void createBoard()}>
+          <Plus size={14} /> Buat papan baru</button>
+      </div>
+      {active && (
+        <div className="mt-4 rounded-2xl border border-teal/25 bg-teal/5 p-4">
+          <p className="text-xs font-semibold text-muted">Link publik untuk siswa (read-only, tanpa login)</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-xl bg-white px-3 py-2 text-xs">{publicLink}</code>
+            <button type="button" className={btnClass} onClick={() => {
+              void navigator.clipboard?.writeText(publicLink);
+              setNotice("Link publik disalin. Kirim ke siswa lewat WhatsApp/grup.");
+            }}>Salin link</button>
+            <button type="button" className={ghostClass} disabled={busy}
+              onClick={() => void saveBoard(active.entries, { regenerateToken: true })}>Ganti link</button>
+            <button type="button" className={ghostClass} disabled={busy} onClick={async () => {
+              if (!window.confirm("Hapus papan jadwal ini? Link publiknya berhenti berlaku.")) return;
+              await fetch("/api/interview", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: active.id }) });
+              setBoards(boards.filter((b) => b.id !== active.id)); setActiveId("");
+            }}>Hapus papan</button>
+          </div>
+        </div>
+      )}
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label><span className={labelClass}>Nama siswa</span>
+          <input className={inputClass} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></label>
+        <label><span className={labelClass}>Tanggal</span>
+          <input type="date" className={inputClass} value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })} /></label>
+        <label><span className={labelClass}>Jam</span>
+          <input type="time" className={inputClass} value={form.jam} onChange={(e) => setForm({ ...form, jam: e.target.value })} /></label>
+        <label><span className={labelClass}>Pewawancara</span>
+          <input className={inputClass} value={form.pewawancara} onChange={(e) => setForm({ ...form, pewawancara: e.target.value })} /></label>
+        <label><span className={labelClass}>Ruangan / link meeting</span>
+          <input className={inputClass} value={form.ruangan} onChange={(e) => setForm({ ...form, ruangan: e.target.value })} placeholder="Ruang 2 atau https://meet…" /></label>
+        <label><span className={labelClass}>Status</span>
+          <select className={inputClass} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            <option>Terjadwal</option><option>Terkonfirmasi</option><option>Selesai</option><option>Reschedule</option><option>Tidak hadir</option>
+          </select></label>
+      </div>
+      <button type="button" className={`${btnClass} mt-3`} disabled={busy || !active} onClick={saveEntry}>
+        <Plus size={14} /> {editingEntryId ? "Simpan perubahan jadwal" : "Tambah ke jadwal"}</button>
+      {active && (
+        <ul className="mt-4 space-y-2">
+          {[...active.entries].sort((a, b) => `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`)).map((e) => (
+            <li key={e.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 px-3 py-2.5 text-sm">
+              <span className="min-w-0">
+                <b>{e.nama}</b> <span className="text-muted">· {e.tanggal} {e.jam} · {e.pewawancara} · {e.ruangan} · {e.status}</span>
+              </span>
+              <span className="flex shrink-0 gap-1">
+                <button type="button" aria-label="Edit jadwal" className="rounded-lg p-2 text-muted hover:text-teal"
+                  onClick={() => { setEditingEntryId(e.id); setForm({ nama: e.nama, tanggal: e.tanggal, jam: e.jam, pewawancara: e.pewawancara, ruangan: e.ruangan, status: e.status }); }}>
+                  <Pencil size={15} /></button>
+                <button type="button" aria-label="Hapus jadwal" className="rounded-lg p-2 text-muted hover:text-rose-700"
+                  onClick={() => void saveBoard(active.entries.filter((x) => x.id !== e.id))}>
+                  <Trash2 size={15} /></button>
+              </span>
+            </li>
+          ))}
+          {active.entries.length === 0 && <li className="text-sm text-muted">Belum ada siswa terjadwal di papan ini.</li>}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/* ---------------- Gabungan modul ---------------- */
+
+export default function Modules({ histories, bank, setBank, previewResults, template }: {
+  histories: ConversionHistory[];
+  bank: BankQuestion[];
+  setBank: (b: BankQuestion[]) => void;
+  previewResults: PreviewDocumentResult[];
+  template: ExamTemplateConfig;
+}) {
+  return (
+    <div className="mx-auto mb-10 max-w-7xl space-y-6 px-5 sm:px-8">
+      <BankSoal bank={bank} setBank={setBank} previewResults={previewResults} />
+      <GeneratorDokumen template={template} />
+      <PaketUjian bank={bank} template={template} />
+      <Analitik histories={histories} bank={bank} />
+      <Koreksi />
+      <JadwalWawancara />
+    </div>
+  );
+}

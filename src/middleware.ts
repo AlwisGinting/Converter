@@ -8,7 +8,8 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     pathname === "/login" ||
     pathname.startsWith("/login/") ||
     pathname === "/auth/callback" ||
-    pathname.startsWith("/auth/callback/")
+    pathname.startsWith("/auth/callback/") ||
+    pathname.startsWith("/jadwal/")
   ) {
     return NextResponse.next();
   }
