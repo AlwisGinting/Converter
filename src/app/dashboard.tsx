@@ -29,6 +29,7 @@ import {
   Moon,
   Sun,
   Blocks,
+  LayoutTemplate,
 } from "lucide-react";
 import {
   FormEvent,
@@ -50,6 +51,8 @@ import type {
   PreviewParsedExam,
 } from "@/lib/types";
 import { createClient } from "@/lib/supabase/client";
+import TemplateEditor, { useExamTemplates } from "@/app/template-editor";
+import type { ExamTemplateConfig } from "@/lib/template-config";
 
 type StepMessage = { type: "progress"; step: number; label: string };
 type HistoryDownloadFormat = "docx" | "pdf";
@@ -112,6 +115,13 @@ export default function Dashboard({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [dark, setDark] = useState(false);
+  const { templates, setTemplates, activeTemplate, setActiveTemplateId } = useExamTemplates();
+  const applyTemplate = (template: ExamTemplateConfig) => {
+    setActiveTemplateId(template.id);
+    setColumns(template.columns);
+    setPaperSize(template.paperSize);
+    if (template.title) setTitle(template.title);
+  };
   useEffect(() => { setDark(document.documentElement.classList.contains("dark")); }, []);
   const toggleTheme = () => { const next = !dark; setDark(next); document.documentElement.classList.toggle("dark", next); try { localStorage.setItem("converter-theme", next ? "dark" : "light"); } catch {} };
 
@@ -375,6 +385,7 @@ export default function Dashboard({
     formData.append("title", title);
     formData.append("columns", columns);
     formData.append("paperSize", paperSize);
+    formData.append("template", JSON.stringify({ ...activeTemplate, columns, paperSize, title: title || activeTemplate.title }));
     formData.append("saveToGoogleDrive", String(saveToGoogleDrive));
     formData.append("downloadDirect", String(downloadDirect));
     formData.append("exportDocx", String(exportDocx));
@@ -504,6 +515,7 @@ export default function Dashboard({
           saveToGoogleDrive,
           downloadDirect,
           title: preview.exam.judul_dokumen,
+          template: { ...activeTemplate, columns, paperSize },
           sourceFilename: preview.sourceFilename,
         }),
       });
@@ -592,6 +604,7 @@ export default function Dashboard({
         {[
           { href: "#dashboard", label: "Dashboard", icon: LayoutDashboard },
           { href: "#converter", label: "Converter Soal", icon: FileStack },
+          { href: "#template", label: "Template", icon: LayoutTemplate },
           { href: "#riwayat", label: "Riwayat", icon: History },
           ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
           { href: "#pengaturan", label: "Pengaturan", icon: Settings },
@@ -761,6 +774,28 @@ export default function Dashboard({
                 <h2 className="text-lg font-bold">Konfigurasi dokumen</h2>
                 <p className="mt-1 text-sm text-muted">Atur identitas dan format halaman hasil.</p>
               </div>
+
+              <label className="mb-5 block">
+                <span className="mb-2 block text-sm font-semibold">Template dokumen</span>
+                <span className="flex flex-wrap gap-2">
+                  <select
+                    value={activeTemplate.id}
+                    onChange={(event) => {
+                      const selected = templates.find((item) => item.id === event.target.value);
+                      if (selected) applyTemplate(selected);
+                    }}
+                    className="min-w-56 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold outline-none transition focus:border-teal focus:ring-4 focus:ring-teal/10"
+                  >
+                    {templates.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                  <a href="#template" className="flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-muted transition hover:border-teal/35 hover:text-teal">
+                    <LayoutTemplate size={16} /> Edit template
+                  </a>
+                </span>
+                <span className="mt-1 block text-xs text-muted">Header, identitas, footer, watermark, font, dan margin mengikuti template ini.</span>
+              </label>
 
               <label className="mb-5 block">
                 <span className="mb-2 block text-sm font-semibold">Judul dokumen</span>
@@ -1155,6 +1190,18 @@ export default function Dashboard({
           />
         )}
       </div>
+        <div className="mx-auto mb-10 max-w-7xl px-5 sm:px-8">
+          <TemplateEditor
+            templates={templates}
+            setTemplates={setTemplates}
+            activeTemplate={activeTemplate}
+            setActiveTemplateId={setActiveTemplateId}
+            onUseTemplate={(template) => {
+              applyTemplate(template);
+              document.getElementById("converter")?.scrollIntoView({ behavior: "smooth" });
+            }}
+          />
+        </div>
         <section id="pengaturan" className="mx-auto mb-16 mt-10 max-w-7xl rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-7 scroll-mt-24">
           <div className="flex items-center gap-3"><Blocks className="text-teal" size={20} /><h2 className="text-lg font-bold">Modul berikutnya</h2></div>
           <p className="mt-2 text-sm leading-6 text-muted">Fondasi project besar sudah siap: Converter Soal adalah modul pertama. Fitur baru akan ditambahkan sebagai modul terpisah di navigasi ini tanpa mengganggu converter, riwayat, dan admin yang sudah berjalan. Pengaturan tema terang/gelap ada di tombol tema di atas.</p>

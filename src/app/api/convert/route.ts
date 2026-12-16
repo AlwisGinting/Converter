@@ -10,6 +10,7 @@ import {
 import { cropQuestionImages } from "@/lib/image-cropper";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
+import { parseTemplateConfig, type ExamTemplateConfig } from "@/lib/template-config";
 import type {
   ConversionBatchResult,
   ConversionDocumentResult,
@@ -140,6 +141,7 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const template = parseTemplateConfig(formData.get("template"));
   const titleValue = formData.get("title");
   const title = typeof titleValue === "string" ? titleValue.trim() : "";
   const inputBuffers = await Promise.all(
@@ -223,6 +225,7 @@ export async function POST(request: Request): Promise<Response> {
                 title: mergedExam.judul_dokumen,
                 columns,
                 paperSize,
+                template,
                 outputOptions,
                 saveToGoogleDrive,
                 downloadDirect,
@@ -285,6 +288,7 @@ export async function POST(request: Request): Promise<Response> {
                     title: documentTitle || extraction.exam.judul_dokumen,
                     columns,
                     paperSize,
+                    template,
                     outputOptions,
                     saveToGoogleDrive,
                     downloadDirect,
@@ -349,6 +353,7 @@ async function buildAndSaveExam({
   title,
   columns,
   paperSize,
+  template,
   outputOptions,
   saveToGoogleDrive,
   downloadDirect,
@@ -359,12 +364,13 @@ async function buildAndSaveExam({
   title: string;
   columns: "1" | "2";
   paperSize: "A4" | "F4";
+  template?: ExamTemplateConfig;
   outputOptions: DriveOutputOptions;
   saveToGoogleDrive: boolean;
   downloadDirect: boolean;
 }): Promise<ConversionDocumentResult> {
-  const built = await buildExamDocx(exam, { columns, paperSize, title });
-  const pdfBuffer = await buildExamPdf(exam, built.title, { columns, paperSize });
+  const built = await buildExamDocx(exam, { columns, paperSize, title, template });
+  const pdfBuffer = await buildExamPdf(exam, built.title, { columns, paperSize, template });
   const safeBaseName = built.title
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
     .replace(/\s+/g, " ")

@@ -11,10 +11,16 @@ import {
 } from "pdf-lib";
 import PizZip from "pizzip";
 import type { ParsedExam } from "@/lib/types";
+import {
+  DEFAULT_TEMPLATE,
+  formatQuestionNumber,
+  type ExamTemplateConfig,
+} from "@/lib/template-config";
 
 interface PdfOptions {
   columns: "1" | "2";
   paperSize: "A4" | "F4";
+  template?: ExamTemplateConfig;
 }
 
 interface TextOptions {
@@ -98,11 +104,18 @@ export async function buildExamPdf(
 ): Promise<Buffer> {
   const document = await PDFDocument.create();
   document.setTitle(title);
-  const regular = await document.embedFont(StandardFonts.TimesRoman);
-  const bold = await document.embedFont(StandardFonts.TimesRomanBold);
-  const italic = await document.embedFont(StandardFonts.TimesRomanItalic);
+  const template = options.template ?? DEFAULT_TEMPLATE;
+  const fontSet =
+    template.fontFamily === "arial" || template.fontFamily === "calibri"
+      ? [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.HelveticaOblique]
+      : template.fontFamily === "courier"
+        ? [StandardFonts.Courier, StandardFonts.CourierBold, StandardFonts.CourierOblique]
+        : [StandardFonts.TimesRoman, StandardFonts.TimesRomanBold, StandardFonts.TimesRomanItalic];
+  const regular = await document.embedFont(fontSet[0]);
+  const bold = await document.embedFont(fontSet[1]);
+  const italic = await document.embedFont(fontSet[2]);
   const templateAssets = await loadTemplateAssets(document, options);
-  const writer = new ExamPdfWriter(document, title, exam.mata_pelajaran, options, {
+  const writer = new ExamPdfWriter(document, template.title || title, template.subject || exam.mata_pelajaran, options, {
     regular,
     bold,
     italic,
@@ -110,6 +123,7 @@ export async function buildExamPdf(
 
   writer.addPage();
   writer.writeTemplateTitleBlock();
+  writer.writeIdentityAndInstructions();
   if (exam.pilihan_ganda.length > 0) {
     writer.writeSectionHeading("PILIHAN GANDA");
   }
@@ -128,11 +142,11 @@ export async function buildExamPdf(
     if (question.gambar_crop) {
       await writer.writeImage(question.gambar_crop.buffer);
     }
-    writer.writeHangingParagraph(`${question.nomor}. `, question.pertanyaan, {
+    writer.writeHangingParagraph(formatQuestionNumber(question.nomor, template.numbering), question.pertanyaan, {
       font: regular,
-      size: 11,
+      size: template.fontSize,
       after: 4,
-      lineHeight: 14,
+      lineHeight: template.fontSize * template.lineSpacing,
     });
 
     if (question.pernyataan_bs?.length) {
@@ -184,10 +198,10 @@ export async function buildExamPdf(
       if (question.gambar_crop) {
         await writer.writeImage(question.gambar_crop.buffer);
       }
-      writer.writeHangingParagraph(`${question.nomor}. `, question.pertanyaan, {
-        size: 11,
+      writer.writeHangingParagraph(formatQuestionNumber(question.nomor, template.numbering), question.pertanyaan, {
+        size: template.fontSize,
         after: 5,
-        lineHeight: 14,
+        lineHeight: template.fontSize * template.lineSpacing,
       });
       if (question.pernyataan_bs?.length) {
         writer.writeTrueFalseTable(question.pernyataan_bs.map((statement) => statement.teks));
@@ -215,7 +229,7 @@ export async function buildExamPdf(
     writer.startNewPage();
     writer.writeSectionHeading("KUNCI JAWABAN & PEMBAHASAN");
     for (const answer of exam.kunci_jawaban) {
-      writer.writeHangingParagraph(`${answer.nomor}. Jawaban: `, answer.jawaban, {
+      writer.writeHangingParagraph(`${formatQuestionNumber(answer.nomor, template.numbering)}Jawaban: `, answer.jawaban, {
         font: regular,
         size: 10,
         after: answer.pembahasan ? 2 : 8,
@@ -237,7 +251,8 @@ export async function buildExamPdf(
 
 class ExamPdfWriter {
   private readonly pageSize: [number, number];
-  private readonly margin = 42;
+  private readonly margin: number;
+  private readonly template: ExamTemplateConfig;
   private readonly columnGap = 20;
   private readonly columnCount: number;
   private readonly columnWidth: number;
@@ -259,6 +274,8 @@ class ExamPdfWriter {
     fonts: { regular: PDFFont; bold: PDFFont; italic: PDFFont },
     private readonly templateAssets: TemplatePdfAssets,
   ) {
+    this.template = options.template ?? DEFAULT_TEMPLATE;
+    this.margin = Math.round(this.template.marginCm * 28.35);
     this.pageSize =
       options.paperSize === "A4" ? [595.28, 841.89] : [612, 936];
     this.columnCount = options.columns === "2" ? 2 : 1;
@@ -283,10 +300,41 @@ class ExamPdfWriter {
       this.pageSize[1] - (this.pageNumber === 1 ? 150 : 95);
     this.y = this.contentTop;
     this.drawTemplateFooter();
+    if (this.template.showPageNumber) {
+      const label = String(this.pageNumber);
+      this.page.drawText(label, {
+        x: this.pageSize[0] / 2 - this.regular.widthOfTextAtSize(label, 8) / 2,
+        y: 8,
+        size: 8,
+        font: this.regular,
+        color: rgb(0.35, 0.38, 0.42),
+      });
+    }
+  }
+
+  writeIdentityAndInstructions(): void {
+    const t = this.template;
+    if (t.showIdentity && (t.subject || this.subject || t.className || t.duration)) {
+      const parts = [
+        `Mata Pelajaran: ${t.subject || this.subject || "-"}`,
+        `Kelas: ${t.className || "-"}`,
+        `Waktu: ${t.duration || "-"}`,
+      ];
+      this.writeParagraph(parts.join("    "), { size: Math.max(9, t.fontSize - 1), after: 4 });
+    }
+    if (t.showInstructions && t.instructions.trim()) {
+      this.writeParagraph(t.instructions, {
+        font: this.italic,
+        size: Math.max(9, t.fontSize - 1),
+        after: 8,
+        lineHeight: Math.max(9, t.fontSize - 1) * t.lineSpacing,
+      });
+    }
   }
 
   private drawWatermark(): void {
-    const text = "www.ruangparabintang.com";
+    if (!this.template.showWatermark || !this.template.watermarkText.trim()) return;
+    const text = safePdfText(this.template.watermarkText, this.bold);
     const size = 28;
     const width = this.bold.widthOfTextAtSize(text, size);
     const angle = (35 * Math.PI) / 180;
@@ -302,7 +350,7 @@ class ExamPdfWriter {
       size,
       font: this.bold,
       color: rgb(0.75, 0.76, 0.78),
-      opacity: 0.08,
+      opacity: this.template.watermarkOpacity / 100,
       rotate: degrees(35),
     });
   }
@@ -357,7 +405,9 @@ class ExamPdfWriter {
     );
 
     const logo = this.templateAssets.logo ?? this.templateAssets.evenLogo;
-    if (logo) {
+    if (this.template.headerLeft && this.template.headerLeft !== DEFAULT_TEMPLATE.headerLeft) {
+      this.drawCenteredText(this.template.headerLeft, logoX + 6, logoBoxY + 16, logoBoxWidth - 12, this.bold, 13, 8, rgb(0.08, 0.19, 0.22));
+    } else if (logo) {
       const maxWidth = logoBoxWidth - 8;
       const maxHeight = logoBoxHeight - 8;
       const scale = Math.min(maxWidth / logo.width, maxHeight / logo.height);
@@ -372,8 +422,8 @@ class ExamPdfWriter {
     }
 
     this.drawCenteredTwoLineTextBox(
-      "SOAL PEMANTAPAN BIMBEL FOKUS",
-      "SMA PLUS / UNGGUL",
+      this.template.headerRightTop,
+      this.template.headerRightBottom,
       textX,
       rightY,
       rightWidth,
@@ -451,7 +501,7 @@ class ExamPdfWriter {
     });
     this.drawStarBadge(schoolX, badgeY, schoolWidth, height);
     this.drawCenteredText(
-      "PAKET 2",
+      this.template.packageLabel || "PAKET",
       x,
       bottom + 10,
       packageWidth,
@@ -646,9 +696,10 @@ class ExamPdfWriter {
       borderWidth: 1.4,
       color: rgb(1, 1, 1),
     });
+    const schoolParts = (this.template.school || "SMA PLUS/UNGGUL").split(/\s+/);
     this.drawCenteredTwoLineTextBox(
-      "SMA",
-      "PLUS/UNGGUL",
+      schoolParts.slice(0, Math.ceil(schoolParts.length / 2)).join(" "),
+      schoolParts.slice(Math.ceil(schoolParts.length / 2)).join(" "),
       x + 8,
       y + 5,
       width - 16,
@@ -696,20 +747,20 @@ class ExamPdfWriter {
       : this.templateAssets.defaultFooter;
     const left = 30;
     const contentWidth = this.pageSize[0] - left * 2;
-    const leftText = "Ruang para bintang membimbing secara online dengan target lulus";
-    const rightText = "Semangat belajar buat kalian semua!";
+    const leftText = this.template.footerLeft;
+    const rightText = this.template.footerRight;
     const rightWidth = this.regular.widthOfTextAtSize(rightText, 7.3);
     const leftWidth = contentWidth - rightWidth - 14;
     const leftSafe = safePdfText(leftText, this.regular);
     const leftSize = fitTextSize(this.regular, leftSafe, 7.3, 5.5, leftWidth);
-    this.page.drawText(leftSafe, {
+    if (leftSafe) this.page.drawText(leftSafe, {
       x: left,
       y: 76,
       size: leftSize,
       font: this.regular,
       color: rgb(0.2, 0.23, 0.26),
     });
-    this.page.drawText(rightText, {
+    if (rightText) this.page.drawText(safePdfText(rightText, this.regular), {
       x: this.pageSize[0] - left - rightWidth,
       y: 76,
       size: 7.3,
@@ -720,9 +771,7 @@ class ExamPdfWriter {
     const quoteX = left;
     const quoteY = 43;
     const quoteWidth = contentWidth;
-    const quote =
-      "Seseorang yang berhenti belajar adalah orang lanjut usia, meskipun umurnya masih remaja, " +
-      "Seseorang yang tidak pernah berhenti belajar akan selamanya menjadi pemuda";
+    const quote = this.template.footerQuote;
     this.drawCenteredText(
       quote,
       quoteX + 6,
@@ -849,8 +898,8 @@ class ExamPdfWriter {
   }
 
   writeOptionParagraph(label: string, text: string): void {
-    const size = 10;
-    const lineHeight = 12;
+    const size = Math.max(9, this.template.fontSize - 1);
+    const lineHeight = size * this.template.lineSpacing;
     const safeText = safePdfText(text, this.regular);
     const labelText = `${safePdfText(label, this.bold)}.`;
     const labelOffset = 18;

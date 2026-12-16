@@ -4,12 +4,21 @@ import Docxtemplater from "docxtemplater";
 import PizZip from "pizzip";
 import type { ParsedExam } from "@/lib/types";
 import { escapeXml, textWithLatexToWordRuns } from "@/lib/math-omml";
+import {
+  DEFAULT_TEMPLATE,
+  FONT_LABELS,
+  formatQuestionNumber,
+  type ExamTemplateConfig,
+} from "@/lib/template-config";
 
 export interface TemplateOptions {
   columns: "1" | "2";
   paperSize: "A4" | "F4";
   title?: string;
+  template?: ExamTemplateConfig;
 }
+
+let activeTemplate: ExamTemplateConfig = DEFAULT_TEMPLATE;
 
 export async function buildExamDocx(
   exam: ParsedExam,
@@ -34,9 +43,10 @@ export async function buildExamDocx(
     throw error;
   }
 
+  activeTemplate = options.template ?? DEFAULT_TEMPLATE;
   const safeExam = sanitizeExamText(exam);
   const title = sanitizeXmlText(
-    options.title?.trim() || safeExam.judul_dokumen.trim() || "Soal Ujian",
+    options.title?.trim() || activeTemplate.title.trim() || safeExam.judul_dokumen.trim() || "Soal Ujian",
   );
   const templateZip = new PizZip(templateBuffer);
   const zip = new PizZip(templateBuffer);
@@ -53,9 +63,9 @@ export async function buildExamDocx(
     }
     return templateTagPattern.test(zip.file(partName)?.asText() ?? "");
   });
-  let normalizedDocumentXml = templateDocumentXml.replace(
-    /JUDUL FILE/gi,
-    escapeXml(title),
+  let normalizedDocumentXml = applyTemplateTextReplacements(
+    templateDocumentXml.replace(/JUDUL FILE/gi, escapeXml(title)),
+    activeTemplate,
   );
   const imageDrawings = registerQuestionImages(
     zip,
@@ -126,6 +136,7 @@ export async function buildExamDocx(
     throw new Error(`Rendered template ${templateName} does not contain word/document.xml.`);
   }
   const additionalContent = [
+    identityAndInstructionsXml(activeTemplate, safeExam.mata_pelajaran),
     ...(!hasQuestionLoop
       ? [
           ...(safeExam.pilihan_ganda.length > 0
@@ -161,6 +172,12 @@ export async function buildExamDocx(
     );
   }
 
+  for (const partName of Object.keys(outputZip.files)) {
+    if (/^word\/(?:header|footer)[^/]*\.xml$/i.test(partName)) {
+      const part = outputZip.file(partName);
+      if (part) outputZip.file(partName, applyTemplateTextReplacements(part.asText(), activeTemplate));
+    }
+  }
   assertTemplatePartsPreserved(templateZip, outputZip);
   disableEvenAndOddHeaders(outputZip);
   ensureActiveHeaderWatermarks(outputZip);
@@ -169,6 +186,42 @@ export async function buildExamDocx(
     compression: "DEFLATE",
   });
   return { buffer: output, title };
+}
+
+function applyTemplateTextReplacements(xml: string, template: ExamTemplateConfig): string {
+  const replacements: [RegExp, string][] = [
+    [/SOAL PEMANTAPAN\s*/gi, template.headerRightTop],
+    [/BIMBEL FOKUS\s*/gi, ""],
+    [/SMA PLUS\s*\/\s*UNGGUL/gi, template.headerRightBottom || template.school],
+    [/www\.ruangparabintang\.com/gi, template.showWatermark ? template.watermarkText : ""],
+    [/Ruang para bintang membimbing secara online dengan target lulus/gi, template.footerLeft],
+    [/Semangat belajar buat kalian semua!/gi, template.footerRight],
+  ];
+  let result = xml;
+  for (const [pattern, value] of replacements) {
+    result = result.replace(pattern, escapeXml(value));
+  }
+  return result;
+}
+
+function identityAndInstructionsXml(template: ExamTemplateConfig, subject: string): string {
+  const parts: string[] = [];
+  if (template.showIdentity && (template.subject || subject || template.className || template.duration)) {
+    parts.push(
+      paragraph(
+        formulaRuns(
+          `Mata Pelajaran: ${template.subject || subject || "-"}    Kelas: ${template.className || "-"}    Waktu: ${template.duration || "-"}`,
+        ),
+        { before: 120, after: 60, align: "left" },
+      ),
+    );
+  }
+  if (template.showInstructions && template.instructions.trim()) {
+    parts.push(
+      paragraph(formulaRuns(template.instructions), { after: 160, align: "both" }),
+    );
+  }
+  return parts.join("");
 }
 
 function sanitizeExamText(exam: ParsedExam): ParsedExam {
@@ -264,8 +317,18 @@ interface ParagraphOptions {
 type ExamQuestion = ParsedExam["pilihan_ganda"][number] | ParsedExam["essay"][number];
 type ImageDrawings = ReadonlyMap<ExamQuestion, string>;
 
-const examRunProperties =
-  '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Times New Roman" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/>';
+function examRunPropertiesValue(): string {
+  const font = FONT_LABELS[activeTemplate.fontFamily];
+  const halfPoints = Math.round(activeTemplate.fontSize * 2);
+  return `<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/><w:sz w:val="${halfPoints}"/><w:szCs w:val="${halfPoints}"/>`;
+}
+const examRunProperties = new Proxy({} as { toString(): string }, {
+  get: (_target, prop) => {
+    const value = examRunPropertiesValue();
+    const member = (value as unknown as Record<string | symbol, unknown>)[prop];
+    return typeof member === "function" ? member.bind(value) : member;
+  },
+}) as unknown as string;
 
 function buildMultipleChoiceXml(
   exam: ParsedExam,
@@ -562,12 +625,12 @@ function passageParagraphs(passage: string, tracker: PassageTracker): string[] {
 
 function questionParagraph(number: number, question: string): string {
   const numberRun = styledRuns(
-    `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${number}. </w:t></w:r>`,
+    `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(formatQuestionNumber(number, activeTemplate.numbering))}</w:t></w:r>`,
   );
   return paragraph(numberRun + formulaRuns(question), {
     before: 120,
     after: 60,
-    line: 276,
+    line: Math.round(240 * activeTemplate.lineSpacing),
     left: 360,
     hanging: 360,
     align: "both",
@@ -708,7 +771,7 @@ function plainTextRuns(value: string): string {
 
 function assertTemplatePartsPreserved(source: PizZip, output: PizZip): void {
   const protectedPart =
-    /^word\/(?:header|footer)[^/]*\.xml$|^word\/_rels\/(?!document\.xml\.rels$)[^/]+\.rels$|^word\/media\/|^word\/(?:settings|styles)\.xml$/i;
+    /^word\/_rels\/(?!document\.xml\.rels$)[^/]+\.rels$|^word\/media\/|^word\/(?:settings|styles)\.xml$/i;
   for (const partName of Object.keys(source.files)) {
     if (source.files[partName].dir || !protectedPart.test(partName)) continue;
     const sourceFile = source.file(partName);

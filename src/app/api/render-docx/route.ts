@@ -3,6 +3,7 @@ import { buildExamDocx } from "@/lib/docx-builder";
 import { buildExamPdf } from "@/lib/pdf-builder";
 import { uploadExamOutputs } from "@/lib/google-drive";
 import { insertConversionHistory } from "@/lib/supabase";
+import { parseTemplateConfig } from "@/lib/template-config";
 import type {
   ConversionDocumentResult,
   DriveOutputLinks,
@@ -37,6 +38,7 @@ interface RenderRequest {
   storageDestination?: StorageDestination;
   title?: string;
   sourceFilename?: string;
+  template?: unknown;
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -73,6 +75,7 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const template = parseTemplateConfig(value.template);
   const title = value.title?.trim() || exam.judul_dokumen.trim() || "Soal Ujian";
   const sourceFilename = value.sourceFilename?.trim() || "Pratinjau hasil ekstraksi";
   try {
@@ -80,10 +83,12 @@ export async function POST(request: Request): Promise<Response> {
       columns: value.columns,
       paperSize: value.paperSize,
       title,
+      template,
     });
     const pdfBuffer = await buildExamPdf(exam, built.title, {
       columns: value.columns,
       paperSize: value.paperSize,
+      template,
     });
     const fileBaseName =
       built.title
