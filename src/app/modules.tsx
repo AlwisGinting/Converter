@@ -7,6 +7,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
 import type { ExamTemplateConfig } from "@/lib/template-config";
+import StarEd from "./star-ed";
 import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
   sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
@@ -204,6 +205,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin }: {
     ["Converter Soal", "#converter"], ["Template", "#template"], ["Bank Soal", "#bank-soal"],
     ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
     ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
+    ["Data Siswa & Kelas", "#data-siswa"], ["Pengumuman & Email", "#pengumuman"],
   ] as const;
   return (
     <section aria-label="Ringkasan dashboard" className="mb-8 space-y-4">
@@ -997,6 +999,7 @@ export default function Modules({ histories, bank, setBank, previewResults, temp
       <Analitik histories={histories} bank={bank} />
       <Koreksi />
       <JadwalWawancara />
+      <StarEd />
     </div>
   );
 }

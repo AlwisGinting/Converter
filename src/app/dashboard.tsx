@@ -34,6 +34,8 @@ import {
   BarChart3 as BarChart3Icon,
   GraduationCap as GraduationCapIcon,
   CalendarClock,
+  Megaphone,
+  Users,
 } from "lucide-react";
 import {
   FormEvent,
@@ -617,6 +619,8 @@ export default function Dashboard({
           { href: "#analitik", label: "Laporan & Analitik", icon: BarChart3Icon },
           { href: "#koreksi", label: "Koreksi & Nilai", icon: GraduationCapIcon },
           { href: "#jadwal-wawancara", label: "Jadwal Wawancara", icon: CalendarClock },
+          { href: "#data-siswa", label: "Data Siswa & Kelas", icon: Users },
+          { href: "#pengumuman", label: "Pengumuman & Email", icon: Megaphone },
           { href: "#riwayat", label: "Riwayat", icon: History },
           ...(isAdmin ? [{ href: "#admin", label: "Admin", icon: ShieldCheck }] : []),
           { href: "#pengaturan", label: "Pengaturan", icon: Settings },

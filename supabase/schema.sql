@@ -33,3 +33,27 @@ create table if not exists public.interview_boards (
   updated_at timestamptz not null default now()
 );
 alter table public.interview_boards enable row level security;
+
+-- Data siswa bimbel Star Ed: hanya pemilik (owner_email) lewat API server
+-- service role; RLS aktif tanpa policy publik.
+create table if not exists public.students (
+  id uuid primary key default gen_random_uuid(),
+  owner_email text not null,
+  nama text not null,
+  kelas text not null default '',
+  program text not null default '',
+  sekolah text not null default '',
+  nama_orang_tua text not null default '',
+  telepon_orang_tua text not null default '',
+  telepon_siswa text not null default '',
+  email text not null default '',
+  alamat text not null default '',
+  status text not null default 'Aktif',
+  catatan text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists students_owner_idx on public.students (owner_email, kelas, nama);
+alter table public.students enable row level security;
+revoke all on public.students from anon, authenticated;
+grant all on public.students to service_role;
