@@ -161,7 +161,7 @@ export function PembayaranSpp() {
     const s = p.student_id ? studentById.get(p.student_id) : undefined;
     const phone = normalizePhone(s?.telepon_orang_tua || s?.telepon_siswa || "");
     const sisa = Number(p.nominal) - Number(p.dibayar);
-    const text = `Assalamualaikum Bapak/Ibu${s?.nama_orang_tua ? ` ${s.nama_orang_tua}` : ""}, kami dari Star Ed mengingatkan SPP ${p.nama} bulan ${monthLabel(p.bulan)} sebesar ${rupiah(sisa)}${p.status === "Sebagian" ? " (sisa)" : ""} belum kami terima. Mohon konfirmasinya setelah pembayaran. Terima kasih.`;
+    const text = `Halo Bapak/Ibu${s?.nama_orang_tua ? ` ${s.nama_orang_tua}` : ""}, kami dari Star Ed mengingatkan SPP ${p.nama} bulan ${monthLabel(p.bulan)} sebesar ${rupiah(sisa)}${p.status === "Sebagian" ? " (sisa)" : ""} belum kami terima. Mohon konfirmasinya setelah pembayaran. Terima kasih.`;
     if (phone) window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, "_blank");
     else setError(`Nomor WhatsApp orang tua ${p.nama} belum ada di Data Siswa.`);
   };
@@ -754,7 +754,7 @@ export function PendaftaranSiswa() {
   };
   const waLink = (r: Registration) => {
     const phone = normalizePhone(r.telepon_orang_tua || r.telepon_siswa);
-    const text = `Assalamualaikum Bapak/Ibu${r.nama_orang_tua ? ` ${r.nama_orang_tua}` : ""}, kami dari Star Ed terkait pendaftaran ${r.nama}${r.program ? ` program ${r.program}` : ""}. Kami ingin menjadwalkan wawancara persiapan. Kapan Bapak/Ibu berkenan? Terima kasih.`;
+    const text = `Halo Bapak/Ibu${r.nama_orang_tua ? ` ${r.nama_orang_tua}` : ""}, kami dari Star Ed terkait pendaftaran ${r.nama}${r.program ? ` program ${r.program}` : ""}. Kami ingin menjadwalkan wawancara persiapan. Kapan Bapak/Ibu berkenan? Terima kasih.`;
     return phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : "";
   };
 

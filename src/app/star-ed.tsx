@@ -106,7 +106,7 @@ export default function StarEd({ view = "data-siswa" }: { view?: string }) {
   const [onlyActive, setOnlyActive] = useState(true);
   const [subject, setSubject] = useState("Pengumuman Bimbel Star Ed");
   const [message, setMessage] = useState(
-    "Assalamu'alaikum Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nKami dari Bimbel Star Ed ingin menyampaikan pengumuman berikut:\n\n[isi pengumuman]\n\nTerima kasih atas perhatiannya.\n— Admin Star Ed",
+    "Halo Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nKami dari Bimbel Star Ed ingin menyampaikan pengumuman berikut:\n\n[isi pengumuman]\n\nTerima kasih atas perhatiannya.\n— Admin Star Ed",
   );
 
   const load = async () => {
@@ -207,15 +207,15 @@ export default function StarEd({ view = "data-siswa" }: { view?: string }) {
 
   const templates: Array<[string, string, string]> = [
     ["Pengumuman umum", "Pengumuman Bimbel Star Ed",
-      "Assalamu'alaikum Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nKami dari Bimbel Star Ed ingin menyampaikan pengumuman berikut:\n\n[isi pengumuman]\n\nTerima kasih atas perhatiannya.\n— Admin Star Ed"],
+      "Halo Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nKami dari Bimbel Star Ed ingin menyampaikan pengumuman berikut:\n\n[isi pengumuman]\n\nTerima kasih atas perhatiannya.\n— Admin Star Ed"],
     ["Pengingat jadwal kelas", "Pengingat Jadwal Kelas Star Ed",
-      "Assalamu'alaikum Bapak/Ibu, mengingatkan {nama} (kelas {kelas}, program {program}) ada jadwal kelas pada [hari, tanggal, jam] di [ruangan]. Mohon hadir tepat waktu dan membawa perlengkapan belajar. Terima kasih.\n— Admin Star Ed"],
+      "Halo Bapak/Ibu, mengingatkan {nama} (kelas {kelas}, program {program}) ada jadwal kelas pada [hari, tanggal, jam] di [ruangan]. Mohon hadir tepat waktu dan membawa perlengkapan belajar. Terima kasih.\n— Admin Star Ed"],
     ["Info try out / ujian", "Info Try Out Star Ed",
-      "Assalamu'alaikum Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nTry out akan dilaksanakan pada [hari, tanggal, jam] di [tempat]. Siswa diharapkan membawa alat tulis dan kartu peserta. Hasil akan dibagikan setelah penilaian selesai.\n\nTerima kasih.\n— Admin Star Ed"],
+      "Halo Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nTry out akan dilaksanakan pada [hari, tanggal, jam] di [tempat]. Siswa diharapkan membawa alat tulis dan kartu peserta. Hasil akan dibagikan setelah penilaian selesai.\n\nTerima kasih.\n— Admin Star Ed"],
     ["Pengingat pembayaran SPP", "Pengingat Pembayaran SPP Star Ed",
-      "Assalamu'alaikum Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nMengingatkan pembayaran SPP bulan [bulan] sebesar [nominal] paling lambat tanggal [tanggal]. Pembayaran dapat dilakukan melalui [metode]. Mohon konfirmasi setelah transfer. Terima kasih.\n— Admin Star Ed"],
+      "Halo Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nMengingatkan pembayaran SPP bulan [bulan] sebesar [nominal] paling lambat tanggal [tanggal]. Pembayaran dapat dilakukan melalui [metode]. Mohon konfirmasi setelah transfer. Terima kasih.\n— Admin Star Ed"],
     ["Libur / perubahan jadwal", "Perubahan Jadwal Star Ed",
-      "Assalamu'alaikum Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nKelas pada [hari, tanggal] diliburkan / digeser ke [jadwal pengganti] karena [alasan]. Jadwal berikutnya berjalan seperti biasa. Terima kasih atas pengertiannya.\n— Admin Star Ed"],
+      "Halo Bapak/Ibu orang tua {nama} (kelas {kelas}),\n\nKelas pada [hari, tanggal] diliburkan / digeser ke [jadwal pengganti] karena [alasan]. Jadwal berikutnya berjalan seperti biasa. Terima kasih atas pengertiannya.\n— Admin Star Ed"],
   ];
 
   const field = (key: keyof typeof emptyForm, label: string, props: Record<string, string> = {}) => (

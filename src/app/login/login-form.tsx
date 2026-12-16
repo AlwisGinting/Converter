@@ -1,12 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FileCheck2, LoaderCircle, TriangleAlert } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { DEFAULT_PROFILE, readLocalProfile, type AppProfile } from "@/lib/profile";
 
 export default function LoginForm({ errorCode }: { errorCode: string | null }) {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  // Profil tersimpan per akun dan belum bisa dibaca sebelum login, jadi
+  // halaman ini memakai cache localStorage dari sesi terakhir di browser
+  // ini; browser baru tetap menampilkan profil default.
+  const [profile, setProfile] = useState<AppProfile>(DEFAULT_PROFILE);
+  useEffect(() => {
+    const local = readLocalProfile();
+    if (local) setProfile(local);
+  }, []);
+  const profileName = profile.name.trim() || DEFAULT_PROFILE.name;
+  const profileDescription = profile.description.trim();
 
   const queryError =
     errorCode === "account_setup_failed"
@@ -41,18 +52,25 @@ export default function LoginForm({ errorCode }: { errorCode: string | null }) {
     <main className="flex min-h-screen items-center justify-center bg-canvas px-5 py-12 text-ink">
       <section className="w-full max-w-md rounded-3xl border border-slate-200/80 bg-white p-7 shadow-card sm:p-9">
         <div className="mb-8 flex items-center gap-3">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal text-white">
-            <FileCheck2 size={24} strokeWidth={2.2} />
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-teal text-white">
+            {profile.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element -- logo data URL hasil upload user
+              <img src={profile.logo} alt={`Logo ${profileName}`} className="h-full w-full object-cover" />
+            ) : (
+              <FileCheck2 size={24} strokeWidth={2.2} />
+            )}
           </span>
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">StarEd Studio</h1>
-            <p className="text-sm text-muted">Converter Soal &amp; Bimbel Star Ed</p>
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-bold tracking-tight" title={profileName}>{profileName}</h1>
+            {profileDescription && (
+              <p className="truncate text-sm text-muted" title={profileDescription}>{profileDescription}</p>
+            )}
           </div>
         </div>
 
         <h2 className="text-2xl font-bold tracking-tight">Masuk ke workspace</h2>
         <p className="mt-2 text-sm leading-6 text-muted">
-          Gunakan akun Google yang telah diizinkan untuk masuk ke ruang kerja Star Ed.
+          Gunakan akun Google yang telah diizinkan untuk masuk ke ruang kerja {profileName}.
         </p>
 
         {message && (

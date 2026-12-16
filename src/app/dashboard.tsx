@@ -74,7 +74,15 @@ import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
 import { THEME_PRESETS, DEFAULT_THEME, applyTheme, readLocalTheme, type ThemeChoice } from "@/app/theme";
-import { loadSynced, saveSynced } from "@/lib/sync-client";
+import { loadSynced, saveSynced, saveSyncedNow } from "@/lib/sync-client";
+import {
+  DEFAULT_PROFILE,
+  MAX_LOGO_DATA_URL_LENGTH,
+  normalizeProfile,
+  readLocalProfile,
+  writeLocalProfile,
+  type AppProfile,
+} from "@/lib/profile";
 
 type StepMessage = { type: "progress"; step: number; label: string };
 type HistoryDownloadFormat = "docx" | "pdf";
@@ -91,6 +99,90 @@ const steps = [
   "Menyusun template perusahaan",
   "Menyimpan ke Google Drive",
 ];
+
+/**
+ * Kecilkan logo di client menjadi data URL maks ±200KB: resize bertahap
+ * (maks 512px, turun bila masih besar) lalu kompres WebP (JPEG sebagai
+ * cadangan bila WebP tidak didukung browser). Transparansi dipertahankan
+ * selama format hasil mendukungnya.
+ */
+async function processLogoFile(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("File logo harus berupa gambar (PNG, JPG, WebP, atau sejenisnya).");
+  }
+  if (file.size > 15_000_000) {
+    throw new Error("File logo terlalu besar (maks 15MB sebelum diperkecil).");
+  }
+  const bitmap = await loadLogoBitmap(file);
+  try {
+    // Cadangan terakhir untuk browser tanpa encode WebP (hasilnya PNG besar):
+    // JPEG di atas latar putih pada ukuran terbesar yang muat. Transparansi
+    // tetap diutamakan, jadi JPEG hanya dipakai bila semua ukuran gagal.
+    let jpegFallback: string | null = null;
+    for (const maxDimension of [512, 384, 256, 192, 128]) {
+      const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Browser tidak dapat memproses gambar logo.");
+      context.drawImage(bitmap.source, 0, 0, width, height);
+      for (const quality of [0.85, 0.7, 0.55, 0.4]) {
+        const dataUrl = canvas.toDataURL("image/webp", quality);
+        if (dataUrl.length <= MAX_LOGO_DATA_URL_LENGTH) return dataUrl;
+        // Bukan WebP berarti browser mengembalikan PNG dan quality diabaikan;
+        // langsung turun ke ukuran berikutnya.
+        if (!dataUrl.startsWith("data:image/webp")) break;
+      }
+      if (!jpegFallback) {
+        const jpegCanvas = document.createElement("canvas");
+        jpegCanvas.width = width;
+        jpegCanvas.height = height;
+        const jpegContext = jpegCanvas.getContext("2d");
+        if (jpegContext) {
+          jpegContext.fillStyle = "#ffffff";
+          jpegContext.fillRect(0, 0, width, height);
+          jpegContext.drawImage(bitmap.source, 0, 0, width, height);
+          const jpeg = jpegCanvas.toDataURL("image/jpeg", 0.8);
+          if (jpeg.length <= MAX_LOGO_DATA_URL_LENGTH) jpegFallback = jpeg;
+        }
+      }
+    }
+    if (jpegFallback) return jpegFallback;
+  } finally {
+    bitmap.close?.();
+  }
+  throw new Error("Logo tidak dapat diperkecil sampai ±200KB. Coba gambar yang lebih sederhana.");
+}
+
+async function loadLogoBitmap(
+  file: File,
+): Promise<{ source: CanvasImageSource; width: number; height: number; close?: () => void }> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
+  } catch {
+    // Cadangan untuk format yang tidak didukung createImageBitmap (mis. SVG di sebagian browser).
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Gambar logo tidak dapat dibaca."));
+        img.src = url;
+      });
+      return {
+        source: image,
+        width: image.naturalWidth || 512,
+        height: image.naturalHeight || 512,
+      };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
 
 export default function Dashboard({
   initialHistories,
@@ -142,6 +234,13 @@ export default function Dashboard({
   const [menuQuery, setMenuQuery] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [themeChoice, setThemeChoice] = useState<ThemeChoice>(DEFAULT_THEME);
+  const [profile, setProfile] = useState<AppProfile>(DEFAULT_PROFILE);
+  const [profileStatus, setProfileStatus] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const profileSaveTimer = useRef<number | null>(null);
+  const profileEditedRef = useRef(false);
   useEffect(() => {
     try { setSidebarCollapsed(localStorage.getItem("stared-sidebar") === "collapsed"); } catch {}
     const local = readLocalTheme();
@@ -149,7 +248,51 @@ export default function Dashboard({
     void loadSynced<ThemeChoice>("tema", local).then((saved) => {
       if (saved && saved.accent) { setThemeChoice(saved); applyTheme(saved); setDark(saved.dark); }
     });
+    const localProfile = readLocalProfile();
+    if (localProfile) setProfile(localProfile);
+    void loadSynced<AppProfile>("profil", localProfile).then((saved) => {
+      // Jangan timpa perubahan yang sudah dibuat user sebelum sync selesai.
+      if (!saved || profileEditedRef.current) return;
+      const normalized = normalizeProfile(saved);
+      setProfile(normalized);
+      writeLocalProfile(normalized);
+    });
   }, []);
+  const persistProfile = useCallback((next: AppProfile, immediate = false) => {
+    profileEditedRef.current = true;
+    setProfile(next);
+    setProfileError("");
+    const normalized = normalizeProfile(next);
+    writeLocalProfile(normalized);
+    if (profileSaveTimer.current) window.clearTimeout(profileSaveTimer.current);
+    const save = () => {
+      setProfileStatus("Menyimpan profil…");
+      void saveSyncedNow("profil", normalized).then((ok) => {
+        setProfileStatus(
+          ok
+            ? "Profil tersimpan dan tersinkron antar perangkat."
+            : "Profil tersimpan di browser ini; sinkronisasi gagal, periksa koneksi lalu ubah lagi untuk mencoba ulang.",
+        );
+      });
+    };
+    if (immediate) save();
+    else profileSaveTimer.current = window.setTimeout(save, 800);
+  }, []);
+  const onLogoFile = async (file: File | undefined) => {
+    if (!file) return;
+    setIsProcessingLogo(true);
+    setProfileError("");
+    try {
+      const logo = await processLogoFile(file);
+      persistProfile({ ...profile, logo }, true);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Logo gagal diproses.");
+    } finally {
+      setIsProcessingLogo(false);
+    }
+  };
+  const profileName = profile.name.trim() || DEFAULT_PROFILE.name;
+  const profileDescription = profile.description.trim();
   const chooseTheme = (choice: ThemeChoice) => {
     setThemeChoice(choice); applyTheme(choice); setDark(choice.dark); saveSynced("tema", choice);
   };
@@ -619,9 +762,14 @@ export default function Dashboard({
       <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""}`} aria-label="Navigasi utama">
       <header className="border-b border-slate-200/80 bg-white">
         <div className="flex w-full items-center justify-between gap-2 px-3 py-3.5">
-          <button type="button" onClick={() => go("dashboard")} aria-label="StarEd Studio — ke Dashboard" title="StarEd Studio"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal text-white shadow-sm">
-            <Star size={22} strokeWidth={2.2} />
+          <button type="button" onClick={() => go("dashboard")} aria-label={`${profileName} — ke Dashboard`} title={profileName}
+            className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-teal text-white shadow-sm">
+            {profile.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element -- logo data URL hasil upload user
+              <img src={profile.logo} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <Star size={22} strokeWidth={2.2} />
+            )}
           </button>
           <div className="flex items-center gap-2">
             <span className="sidebar-account flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal/15 text-sm font-bold text-teal"
@@ -716,12 +864,19 @@ export default function Dashboard({
       <div className="app-content">
       <header className="content-topbar">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal text-white shadow-sm">
-            <Star size={22} strokeWidth={2.2} />
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-teal text-white shadow-sm">
+            {profile.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element -- logo data URL hasil upload user
+              <img src={profile.logo} alt={`Logo ${profileName}`} className="h-full w-full object-cover" />
+            ) : (
+              <Star size={22} strokeWidth={2.2} />
+            )}
           </span>
           <span className="min-w-0">
-            <span className="block whitespace-nowrap text-lg font-bold leading-tight tracking-tight">StarEd Studio</span>
-            <span className="hidden whitespace-nowrap text-xs text-muted sm:block">Converter Soal &amp; Bimbel Star Ed</span>
+            <span className="block max-w-[52vw] truncate text-lg font-bold leading-tight tracking-tight sm:max-w-80" title={profileName}>{profileName}</span>
+            {profileDescription && (
+              <span className="hidden max-w-80 truncate text-xs text-muted sm:block" title={profileDescription}>{profileDescription}</span>
+            )}
           </span>
         </div>
         <div className="flex min-w-0 items-center gap-3">
@@ -749,11 +904,11 @@ export default function Dashboard({
         <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal/15 bg-white px-3 py-1.5 text-xs font-semibold text-teal">
-              <Sparkles size={14} />
-              StarEd Studio · Bimbel Star Ed
+              <Sparkles size={14} className="shrink-0" />
+              <span className="max-w-[78vw] truncate sm:max-w-xl">{profileName}{profileDescription ? ` · ${profileDescription}` : ""}</span>
             </div>
             <h1 className="max-w-3xl text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
-              Selamat datang di StarEd Studio —{" "}
+              Selamat datang di {profileName} —{" "}
               <span className="text-teal">satu ruang kerja untuk soal, siswa, dan jadwal.</span>
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
@@ -1353,6 +1508,63 @@ export default function Dashboard({
         <section id="pengaturan" className="mb-16 mt-2 w-full rounded-3xl border border-white/60 bg-white p-5 shadow-card sm:p-7">
           <div className="flex items-center gap-3"><Settings className="text-rose-500" size={20} /><h2 className="text-lg font-bold">Pengaturan</h2></div>
           <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div className="rounded-3xl bg-white/50 p-4 md:col-span-2">
+              <h3 className="flex items-center gap-2 text-sm font-bold"><Star size={16} className="accent-text" /> Profil aplikasi</h3>
+              <p className="mt-1 text-sm leading-6 text-muted">Logo, nama, dan deskripsi aplikasi yang tampil di header dashboard dan halaman login (di browser ini). Perubahan langsung diterapkan, tersimpan untuk akunmu, dan tersinkron antar perangkat.</p>
+              <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-teal text-white shadow-sm">
+                    {profile.logo ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- logo data URL hasil upload user
+                      <img src={profile.logo} alt={`Logo ${profileName}`} className="h-full w-full object-cover" />
+                    ) : (
+                      <Star size={36} strokeWidth={2.2} />
+                    )}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block max-w-56 truncate text-base font-bold leading-tight" title={profileName}>{profileName}</span>
+                    {profileDescription && <span className="block max-w-56 truncate text-xs text-muted" title={profileDescription}>{profileDescription}</span>}
+                    <span className="mt-1 block text-[11px] font-semibold uppercase tracking-wide text-muted">Pratinjau header</span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2 sm:ml-auto">
+                  <input ref={logoInputRef} type="file" accept="image/*" className="sr-only" aria-label="Pilih file logo"
+                    onChange={(event) => { void onLogoFile(event.target.files?.[0]); event.target.value = ""; }} />
+                  <button type="button" disabled={isProcessingLogo} onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-xs font-bold text-white shadow-sm transition disabled:opacity-60">
+                    {isProcessingLogo ? <LoaderCircle className="animate-spin" size={15} /> : <CloudUpload size={15} />}
+                    {isProcessingLogo ? "Memproses logo…" : profile.logo ? "Ganti logo" : "Upload logo"}
+                  </button>
+                  {profile.logo && (
+                    <button type="button" disabled={isProcessingLogo} onClick={() => persistProfile({ ...profile, logo: null }, true)}
+                      className="inline-flex items-center gap-2 rounded-full border border-rose-200 bg-white px-4 py-2 text-xs font-semibold text-rose-700 shadow-sm transition disabled:opacity-60">
+                      <Trash2 size={15} /> Hapus logo
+                    </button>
+                  )}
+                  <button type="button" disabled={isProcessingLogo} onClick={() => persistProfile({ ...DEFAULT_PROFILE }, true)}
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-sm transition disabled:opacity-60">
+                    <RefreshCw size={15} /> Kembalikan ke default
+                  </button>
+                </div>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted">Nama aplikasi</span>
+                  <input value={profile.name} maxLength={60} placeholder={DEFAULT_PROFILE.name}
+                    onChange={(event) => persistProfile({ ...profile, name: event.target.value })}
+                    className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-ink shadow-sm outline-none focus:border-teal" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted">Deskripsi</span>
+                  <input value={profile.description} maxLength={160} placeholder={DEFAULT_PROFILE.description}
+                    onChange={(event) => persistProfile({ ...profile, description: event.target.value })}
+                    className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-ink shadow-sm outline-none focus:border-teal" />
+                </label>
+              </div>
+              <p className="mt-3 text-xs leading-5 text-muted">Logo gambar (PNG/JPG/WebP) otomatis diperkecil dan dikompres di browser menjadi maks ±200KB sebelum disimpan. Nama kosong kembali ke “{DEFAULT_PROFILE.name}”; deskripsi boleh dikosongkan.</p>
+              {profileError && <p role="alert" className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{profileError}</p>}
+              {profileStatus && <p role="status" className="mt-2 text-xs font-semibold text-teal">{profileStatus}</p>}
+            </div>
             <div className="rounded-3xl bg-rose-50/60 p-4">
               <h3 className="text-sm font-bold">Tampilan</h3>
               <p className="mt-1 text-sm leading-6 text-muted">Tema iOS glass dengan nuansa yang mengikuti background pilihanmu. Atur preset dan warna custom di panel Aturan tema di bawah.</p>

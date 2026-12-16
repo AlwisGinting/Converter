@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { currentEmail, readBody, str } from "@/lib/star-ed-server";
+import { normalizeProfile } from "@/lib/profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const KEYS = new Set(["bank-soal", "templates", "koreksi", "kunci-paket", "tema"]);
+const KEYS = new Set(["bank-soal", "templates", "koreksi", "kunci-paket", "tema", "profil"]);
 const MAX_BYTES = 2_000_000;
 
 export async function GET(request: Request): Promise<NextResponse> {
@@ -34,10 +35,13 @@ export async function PUT(request: Request): Promise<NextResponse> {
   if (JSON.stringify(body.data).length > MAX_BYTES) {
     return NextResponse.json({ error: "Data terlalu besar untuk disinkronkan." }, { status: 413 });
   }
+  // Profil dinormalisasi di server: nama/deskripsi dibatasi dan logo
+  // hanya diterima sebagai data URL gambar kecil (maks ±200KB).
+  const data = key === "profil" ? normalizeProfile(body.data) : body.data;
   const { error } = await getSupabaseAdmin()
     .from("user_workspace_data")
     .upsert(
-      { owner_email: email, key, data: body.data, updated_at: new Date().toISOString() },
+      { owner_email: email, key, data, updated_at: new Date().toISOString() },
       { onConflict: "owner_email,key" },
     );
   if (error) return NextResponse.json({ error: error.message }, { status: 503 });

@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { createClient } from "@/lib/supabase/server";
 import { buildInviteEmail, isValidEmail, meetingLinkOf } from "@/lib/interview-invite";
 import type { InterviewEntry } from "@/app/api/interview/route";
+import { fetchProfileForOwner } from "@/lib/profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,6 +57,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;
   const configured = Boolean(apiKey && from);
+  const profile = await fetchProfileForOwner(owner);
 
   const results: InviteResult[] = [];
   const now = new Date().toISOString();
@@ -79,7 +81,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       results.push({ entryId: id, nama: entry.nama, email, status: "dilewati", error: "Resend belum dikonfigurasi." });
       continue;
     }
-    const mail = buildInviteEmail(entry, board.title as string, publicLink, defaultMeeting);
+    const mail = buildInviteEmail(entry, board.title as string, publicLink, defaultMeeting, profile.name);
     try {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",

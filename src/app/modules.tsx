@@ -2,7 +2,7 @@
 
 import {
   BarChart3, BookOpenCheck, ClipboardList, Database, Download, FilePlus2,
-  AlertTriangle, Bell, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Copy, GraduationCap, Layers, Mail, Pencil, Plus, Search, Shuffle, Trash2, X,
+  AlertTriangle, Bell, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Copy, GraduationCap, Layers, Mail, MessageCircle, Pencil, Plus, Search, Shuffle, Trash2, X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ConversionHistory, PreviewDocumentResult } from "@/lib/types";
@@ -17,7 +17,10 @@ import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
   sortEntries, startTime, timeRangeLabel, toMinutes, type InterviewEntryLike,
 } from "@/lib/interview-schedule";
-import { inviteMailto, isHttpUrl, isValidEmail, meetingLinkOf } from "@/lib/interview-invite";
+import {
+  buildInviteWhatsApp, DEFAULT_INVITE_WHATSAPP_TEMPLATE, inviteMailto, inviteWhatsAppUrl,
+  isHttpUrl, isValidEmail, meetingLinkOf, normalizeWhatsAppNumber,
+} from "@/lib/interview-invite";
 import { DateField, TimePicker } from "./ui-controls";
 import { formatTanggal } from "@/lib/format-date";
 import type { Student } from "./star-ed";
@@ -864,6 +867,10 @@ function JadwalWawancara() {
   const [defaultMeeting, setDefaultMeeting] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
+  const [waTemplate, setWaTemplate] = useState(DEFAULT_INVITE_WHATSAPP_TEMPLATE);
+  const [waEditorOpen, setWaEditorOpen] = useState(false);
+  const [waQueue, setWaQueue] = useState<InterviewEntryLike[]>([]);
+  const [waOpenedIds, setWaOpenedIds] = useState<Set<string>>(new Set());
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [dayFilter, setDayFilter] = useState("");
   const [students, setStudents] = useState<Student[]>([]);
@@ -937,6 +944,10 @@ function JadwalWawancara() {
       .then((d: { students?: Student[] }) => setStudents((d.students ?? []).filter((x) => x.status === "Aktif")))
       .catch(() => setStudents([]));
     try { setExtraInterviewers(JSON.parse(localStorage.getItem("star-ed-pewawancara") ?? "[]") as string[]); } catch {}
+    try {
+      const savedWa = localStorage.getItem("star-ed-template-wa-wawancara");
+      if (savedWa && savedWa.trim()) setWaTemplate(savedWa);
+    } catch {}
   }, []);
 
   const createBoard = async () => {
@@ -1061,6 +1072,33 @@ function JadwalWawancara() {
     finally { setSending(false); }
   };
 
+
+  // Nomor WA diambil dari Data Siswa (dicocokkan lewat nama): orang tua dulu,
+  // lalu siswa. Tanpa nomor, wa.me dibuka tanpa tujuan agar bisa dipilih manual.
+  const waPhoneFor = (e: InterviewEntryLike): { phone: string; label: string } => {
+    const st = students.find((x) => x.nama === e.nama);
+    const ortu = normalizeWhatsAppNumber(st?.telepon_orang_tua ?? "");
+    if (ortu) return { phone: ortu, label: `WhatsApp orang tua ${e.nama}` };
+    const siswa = normalizeWhatsAppNumber(st?.telepon_siswa ?? "");
+    if (siswa) return { phone: siswa, label: `WhatsApp ${e.nama}` };
+    return { phone: "", label: `Nomor WhatsApp ${e.nama} belum ada di Data Siswa — pilih kontak manual di WhatsApp` };
+  };
+  const waUrlFor = (e: InterviewEntryLike) => (active
+    ? inviteWhatsAppUrl(e, active.title, publicLink, defaultMeeting, waPhoneFor(e).phone, waTemplate)
+    : "https://wa.me/");
+  const updateWaTemplate = (value: string) => {
+    setWaTemplate(value);
+    try { localStorage.setItem("star-ed-template-wa-wawancara", value); } catch {}
+  };
+  const startWaQueue = () => {
+    if (!active || selectedIds.size === 0) return;
+    const targets = sortEntries(active.entries.filter((e) => selectedIds.has(e.id)));
+    setWaQueue(targets);
+    setWaOpenedIds(new Set());
+    setNotice(`Daftar kirim WhatsApp siap untuk ${targets.length} siswa. Klik "Buka berikutnya" atau tombol WhatsApp tiap nama — dibuka satu per satu agar tidak diblokir browser, lalu tekan kirim di WhatsApp.`);
+  };
+  const markWaOpened = (id: string) => setWaOpenedIds((prev) => new Set(prev).add(id));
+  const nextWaEntry = waQueue.find((e) => !waOpenedIds.has(e.id));
 
   const scrollToForm = () => {
     window.setTimeout(() => document.getElementById("form-wawancara")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
@@ -1375,6 +1413,13 @@ function JadwalWawancara() {
             <button type="button" className={btnClass} disabled={sending || selectedIds.size === 0}
               onClick={() => void sendInvites([...selectedIds])}>
               <Mail size={14} /> Kirim undangan terpilih ({selectedIds.size})</button>
+            <button type="button" className={btnClass} disabled={selectedIds.size === 0}
+              title="Siapkan daftar kirim WhatsApp untuk agenda terpilih (dibuka satu per satu)"
+              onClick={startWaQueue}>
+              <MessageCircle size={14} /> WhatsApp terpilih ({selectedIds.size})</button>
+            <button type="button" className={ghostClass} aria-expanded={waEditorOpen}
+              onClick={() => setWaEditorOpen((v) => !v)}>
+              <MessageCircle size={14} /> Template WhatsApp</button>
             {dayFilter && (
               <button type="button" className={ghostClass} disabled={sending}
                 onClick={() => void sendInvites(active.entries.filter((e) => e.tanggal === dayFilter).map((e) => e.id))}>
@@ -1385,6 +1430,72 @@ function JadwalWawancara() {
             <button type="button" className={ghostClass} disabled={filteredEntries.length === 0} onClick={exportIcs}>
               <CalendarPlus size={14} /> Ekspor kalender (.ics)</button>
           </div>
+          {waEditorOpen && (
+            <div className="mt-3 rounded-3xl border border-teal/25 bg-teal/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold">Template pesan WhatsApp jadwal wawancara</h4>
+                <button type="button" className={ghostClass}
+                  onClick={() => { updateWaTemplate(DEFAULT_INVITE_WHATSAPP_TEMPLATE); setNotice("Template WhatsApp dikembalikan ke bawaan."); }}>
+                  Reset ke bawaan</button>
+              </div>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                Placeholder yang diganti otomatis per siswa:{" "}
+                {["{nama}", "{tanggal}", "{jam}", "{pewawancara}", "{link_meeting}", "{link_jadwal}", "{judul}"].map((ph) => (
+                  <code key={ph} className="mr-1 rounded-md bg-white px-1.5 py-0.5 font-semibold text-teal">{ph}</code>
+                ))}
+                <br />Perubahan tersimpan otomatis di browser ini (localStorage) dan langsung dipakai tombol WhatsApp.
+                Nomor tujuan diambil dari Data Siswa (WhatsApp orang tua, lalu siswa); bila belum ada, WhatsApp dibuka tanpa tujuan untuk dipilih manual.
+              </p>
+              <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                <label><span className={labelClass}>Isi template</span>
+                  <textarea className={`${inputClass} leading-6`} rows={12} value={waTemplate}
+                    onChange={(e) => updateWaTemplate(e.target.value)}
+                    aria-label="Template pesan WhatsApp jadwal wawancara" /></label>
+                <div><span className={labelClass}>Pratinjau{filteredEntries[0] ? ` — ${filteredEntries[0].nama}` : ""}</span>
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-white px-3 py-2.5 font-sans text-xs leading-6 text-ink">
+                    {buildInviteWhatsApp(
+                      filteredEntries[0] ?? { id: "contoh", nama: "Nama Siswa", tanggal: todayKey, jam: "09:00", jamMulai: "09:00", jamSelesai: "09:30", pewawancara: "Nama Pewawancara", ruangan: "", status: "Terjadwal" },
+                      active.title, publicLink, defaultMeeting, waTemplate)}
+                  </pre></div>
+              </div>
+            </div>
+          )}
+          {waQueue.length > 0 && (
+            <div className="mt-3 rounded-3xl border border-teal/25 bg-teal/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold">
+                  Kirim WhatsApp satu per satu ({waOpenedIds.size}/{waQueue.length} dibuka)
+                </h4>
+                <span className="flex flex-wrap gap-2">
+                  {nextWaEntry ? (
+                    <a className={btnClass} href={waUrlFor(nextWaEntry)} target="_blank" rel="noreferrer"
+                      onClick={() => markWaOpened(nextWaEntry.id)}>
+                      <MessageCircle size={14} /> Buka berikutnya: {nextWaEntry.nama}</a>
+                  ) : (
+                    <span className="rounded-full bg-teal/15 px-3 py-1.5 text-xs font-bold text-teal">Semua sudah dibuka ✓</span>
+                  )}
+                  <button type="button" className={ghostClass}
+                    onClick={() => { setWaQueue([]); setWaOpenedIds(new Set()); }}>Tutup daftar</button>
+                </span>
+              </div>
+              <ul className="mt-3 space-y-1.5">
+                {waQueue.map((e) => (
+                  <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-white px-3 py-2 text-sm">
+                    <span className="min-w-0">
+                      <b>{e.nama}</b>
+                      <span className="text-muted"> · {dateLabel(e.tanggal)}, {timeRangeLabel(e)} WIB</span>
+                      {waOpenedIds.has(e.id)
+                        ? <span className="ml-2 rounded-full bg-teal/15 px-2 py-0.5 text-[11px] font-bold text-teal">Dibuka ✓</span>
+                        : !waPhoneFor(e).phone && <span className="ml-2 text-[11px] font-bold text-amber-700">nomor belum ada — pilih manual</span>}
+                    </span>
+                    <a className={ghostClass} href={waUrlFor(e)} target="_blank" rel="noreferrer"
+                      title={waPhoneFor(e).label} onClick={() => markWaOpened(e.id)}>
+                      <MessageCircle size={13} /> WhatsApp</a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {visibleGroups.length === 0 && (
             <p className="mt-3 text-sm text-muted">{active.entries.length === 0 ? "Belum ada siswa terjadwal di papan ini." : "Tidak ada agenda yang cocok dengan pencarian/filter ini."}</p>
           )}
@@ -1445,6 +1556,9 @@ function JadwalWawancara() {
                           href={isValidEmail(e.email ?? "") ? inviteMailto(e, active.title, publicLink, defaultMeeting) : undefined}>
                           <Mail size={13} /> Email undangan</a>
                       )}
+                      <a className={ghostClass} href={waUrlFor(e)} target="_blank" rel="noreferrer"
+                        title={waPhoneFor(e).label}>
+                        <MessageCircle size={13} /> WhatsApp</a>
                       <label className="flex items-center gap-1 text-[11px] font-semibold text-muted">Kehadiran
                         <select aria-label={`Kehadiran ${e.nama}`}
                           className="rounded-full border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-ink"
