@@ -135,7 +135,7 @@ function normalizeStore(value: unknown): SigStore {
 }
 
 /** Potong area transparan di sekeliling gambar; kembalikan PNG data URL. */
-function trimCanvas(source: HTMLCanvasElement): { image: string; width: number; height: number } | null {
+function trimCanvas(source: HTMLCanvasElement, alphaThreshold = 12): { image: string; width: number; height: number } | null {
   const ctx = source.getContext("2d");
   if (!ctx) return null;
   const { width, height } = source;
@@ -143,7 +143,7 @@ function trimCanvas(source: HTMLCanvasElement): { image: string; width: number; 
   let minX = width, minY = height, maxX = -1, maxY = -1;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      if (data[(y * width + x) * 4 + 3] > 12) {
+      if (data[(y * width + x) * 4 + 3] > alphaThreshold) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -194,6 +194,80 @@ function dataUrlToBytes(dataUrl: string): Uint8Array {
 }
 
 interface Stroke { color: string; width: number; points: Array<{ x: number; y: number; w: number }> }
+
+/**
+ * Perbaiki otomatis hasil scan/ekstrak: pola latar KTP yang tipis dan
+ * samar dibuang, goresan tinta yang tebal dipertahankan dan dipekatkan.
+ * Bekerja pada kanal alpha gambar (RGBA).
+ */
+function cleanInkAlpha(img: ImageData): void {
+  const { width: w, height: h, data: d } = img;
+  const n = w * h;
+  const alpha = new Float32Array(n);
+  for (let i = 0; i < n; i++) alpha[i] = d[i * 4 + 3] / 255;
+
+  // 1) Median 3x3: garis pola 1 piksel hilang, goresan tebal tetap.
+  const med = new Float32Array(n);
+  const win = new Array<number>(9);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let k = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = Math.min(w - 1, Math.max(0, x + dx));
+          const yy = Math.min(h - 1, Math.max(0, y + dy));
+          win[k++] = alpha[yy * w + xx];
+        }
+      }
+      win.sort((a, b) => a - b);
+      med[y * w + x] = win[4];
+    }
+  }
+
+  // 2) Buang komponen kecil dan garis mendatar tipis (pola latar),
+  //    kecuali komponen terbesar (goresan utama tanda tangan).
+  const seen = new Uint8Array(n);
+  const components: { pixels: number[]; minX: number; maxX: number; minY: number; maxY: number }[] = [];
+  for (let start = 0; start < n; start++) {
+    if (seen[start] || med[start] <= 0.45) continue;
+    const pixels: number[] = [];
+    let minX = w, maxX = 0, minY = h, maxY = 0;
+    const stack = [start];
+    seen[start] = 1;
+    while (stack.length) {
+      const cur = stack.pop() as number;
+      pixels.push(cur);
+      const cx = cur % w, cy = (cur / w) | 0;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+      const neighbours = [cur - 1, cur + 1, cur - w, cur + w];
+      for (const nb of neighbours) {
+        if (nb < 0 || nb >= n || seen[nb] || med[nb] <= 0.45) continue;
+        if (Math.abs((nb % w) - cx) > 1) continue;
+        seen[nb] = 1;
+        stack.push(nb);
+      }
+    }
+    components.push({ pixels, minX, maxX, minY, maxY });
+  }
+  const largest = components.reduce((m, c) => Math.max(m, c.pixels.length), 0);
+  const minKeep = Math.max(50, n * 0.0008);
+  for (const c of components) {
+    const bw = c.maxX - c.minX + 1;
+    const bh = c.maxY - c.minY + 1;
+    const thinStreak = bh <= 3 && bw > 40;
+    if (c.pixels.length !== largest && (c.pixels.length < minKeep || thinStreak)) {
+      for (const px of c.pixels) med[px] = 0;
+    }
+  }
+
+  // 3) Gamma: sisa samar makin hilang, tinta pekat tetap pekat.
+  for (let i = 0; i < n; i++) {
+    d[i * 4 + 3] = Math.round(255 * Math.pow(med[i], 1.7));
+  }
+}
 
 export default function SignatureStudio() {
   const [store, setStore] = useState<SigStore>({ signatures: [], history: [] });
@@ -246,7 +320,8 @@ export default function SignatureStudio() {
   const [ktpUrl, setKtpUrl] = useState("");
   const [ktpAspect, setKtpAspect] = useState(1.586);
   const [crop, setCrop] = useState({ x: 0.66, y: 0.58, w: 0.31, h: 0.3 });
-  const [ktpThreshold, setKtpThreshold] = useState(165);
+  const [ktpThreshold, setKtpThreshold] = useState(150);
+  const [ktpAutoClean, setKtpAutoClean] = useState(true);
   const [ktpInk, setKtpInk] = useState("#1e3a8a");
   const ktpCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ktpWrapRef = useRef<HTMLDivElement>(null);
@@ -425,7 +500,7 @@ export default function SignatureStudio() {
   /* ---------- ekstrak tanda tangan dari foto KTP ---------- */
   const KTP_CROP = { x: 0.66, y: 0.58, w: 0.31, h: 0.3 };
 
-  const extractKtp = useCallback((box = crop, threshold = ktpThreshold, inkColor = ktpInk) => {
+  const extractKtp = useCallback((box = crop, threshold = ktpThreshold, inkColor = ktpInk, autoClean = ktpAutoClean) => {
     const source = ktpCanvasRef.current;
     if (!source) return;
     const sx = Math.round(box.x * source.width);
@@ -450,12 +525,13 @@ export default function SignatureStudio() {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       // Tinta tanda tangan jauh lebih gelap dari latar KTP; pola latar
       // yang terang ikut hilang, goresan tinta jadi pekat.
-      const alpha = clamp((threshold - lum) / 70, 0, 1);
+      const alpha = clamp((threshold - lum) / 45, 0, 1);
       if (inkRgb) { d[i] = inkRgb[0]; d[i + 1] = inkRgb[1]; d[i + 2] = inkRgb[2]; }
       d[i + 3] = Math.round(255 * alpha);
     }
+    if (autoClean) cleanInkAlpha(img);
     ctx.putImageData(img, 0, 0);
-    const trimmed = trimCanvas(out);
+    const trimmed = trimCanvas(out, autoClean ? 100 : 12);
     if (!trimmed) {
       setError("Tanda tangan belum terbaca dari area itu. Geser kotak ke posisi tanda tangan di bawah foto KTP, atau naikkan kepekaan tinta.");
       return;
@@ -465,7 +541,7 @@ export default function SignatureStudio() {
     setKind("tanda-tangan");
     if (!label) setLabel("Tanda tangan dari KTP");
     setMessage("Tanda tangan berhasil diekstrak. Periksa pratinjaunya, atur kotak/kepekaan bila perlu, lalu simpan ke pustaka.");
-  }, [crop, ktpThreshold, ktpInk, label]);
+  }, [crop, ktpThreshold, ktpInk, ktpAutoClean, label]);
 
   const onUploadKtp = async (file: File | undefined) => {
     if (!file) return;
@@ -608,6 +684,35 @@ export default function SignatureStudio() {
     setDraft(null);
     setMessage(`Mengedit "${s.label}". Gambar/unggah ulang hanya bila ingin mengganti gambarnya.`);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const cleanSavedSignature = async (s: SavedSignature) => {
+    try {
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("Gambar tanda tangan gagal dibaca."));
+        image.src = s.image;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(image, 0, 0);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      cleanInkAlpha(img);
+      ctx.putImageData(img, 0, 0);
+      const trimmed = trimCanvas(canvas, 100);
+      if (!trimmed) {
+        setError("Setelah dibersihkan tanda tangannya kosong. Ekstrak ulang dari foto KTP dengan kotak yang lebih pas.");
+        return;
+      }
+      setStore((prev) => ({ ...prev, signatures: prev.signatures.map((x) => (x.id === s.id ? { ...x, image: trimmed.image, width: trimmed.width, height: trimmed.height } : x)) }));
+      setMessage(`"${s.label}" sudah diperbaiki otomatis: pola latar dibuang, goresan dipekatkan.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Tanda tangan gagal dibersihkan.");
+    }
   };
 
   const deleteSignature = (s: SavedSignature) => {
@@ -1072,10 +1177,16 @@ export default function SignatureStudio() {
                     </div>
                   </div>
                 </div>
+                <label className="mt-4 flex items-start gap-2 text-xs leading-5 text-muted">
+                  <input type="checkbox" checked={ktpAutoClean}
+                    onChange={(e) => { setKtpAutoClean(e.target.checked); extractKtp(crop, ktpThreshold, ktpInk, e.target.checked); }}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-rose-600" />
+                  <span><strong className="text-slate-800">Perbaiki otomatis seperti scan bersih</strong> — pola latar KTP dibuang, goresan tinta dipekatkan dan dipotong pas. Matikan hanya bila goresan tipis ikut hilang.</span>
+                </label>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <label className="block text-xs font-semibold text-muted">
                     Kepekaan tinta {ktpThreshold} — naikkan bila goresan putus-putus, turunkan bila latar ikut terbawa
-                    <input type="range" min={90} max={220} value={ktpThreshold} aria-label="Kepekaan tinta"
+                    <input type="range" min={90} max={210} value={ktpThreshold} aria-label="Kepekaan tinta"
                       onChange={(e) => { const v = Number(e.target.value); setKtpThreshold(v); extractKtp(crop, v); }}
                       className="mt-1 w-full accent-rose-600" style={{ touchAction: "pan-x" }} />
                   </label>
@@ -1180,6 +1291,11 @@ export default function SignatureStudio() {
                       onClick={() => persist({ ...store, signatures: store.signatures.map((x) => ({ ...x, isDefault: x.id === s.id })) })}
                       className="inline-flex min-h-10 items-center rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold shadow-sm"><Star size={13} /></button>
                   )}
+                  <button type="button" title="Perbaiki otomatis: buang pola latar, pekatkan goresan" aria-label={`Bersihkan ${s.label}`}
+                    onClick={() => void cleanSavedSignature(s)}
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white shadow-sm">
+                    <WandSparkles size={16} />
+                  </button>
                   <button type="button" title="Unduh PNG transparan" aria-label={`Unduh ${s.label}`}
                     onClick={() => downloadBlob(new Blob([dataUrlToBytes(s.image).buffer as ArrayBuffer], { type: "image/png" }), `${s.label.replace(/[^\w-]+/g, "-").toLowerCase()}.png`)}
                     className="inline-flex min-h-10 items-center rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold shadow-sm"><Download size={13} /></button>
