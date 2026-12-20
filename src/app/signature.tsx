@@ -11,8 +11,8 @@
  */
 import {
   Check, ChevronLeft, ChevronRight, Copy, Download, Eraser, FileCheck2,
-  FileUp, History, ImageUp, Layers, Lock, MousePointerClick, Pencil,
-  PenLine, Plus, ShieldCheck, Signature, Sparkles, Stamp, Star, Trash2,
+  Crop, FileUp, History, IdCard, ImageUp, Layers, Lock, Minus, MousePointerClick, MoveDiagonal2, Pencil,
+  PenLine, Plus, RotateCw, ShieldCheck, Signature, Sparkles, Stamp, Star, Trash2, WandSparkles,
   Type, Undo2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -198,7 +198,7 @@ interface Stroke { color: string; width: number; points: Array<{ x: number; y: n
 export default function SignatureStudio() {
   const [store, setStore] = useState<SigStore>({ signatures: [], history: [] });
   const [loaded, setLoaded] = useState(false);
-  const [tab, setTab] = useState<"gambar" | "ketik" | "unggah">("gambar");
+  const [tab, setTab] = useState<"gambar" | "ketik" | "unggah" | "ktp">("gambar");
   const [draft, setDraft] = useState<{ image: string; width: number; height: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [label, setLabel] = useState("");
@@ -240,6 +240,17 @@ export default function SignatureStudio() {
   const pdfDocRef = useRef<{ getPage: (n: number) => Promise<unknown>; destroy?: () => Promise<void> } | null>(null);
   const pdfBytesRef = useRef<ArrayBuffer | null>(null);
   const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number; rectW: number; rectH: number } | null>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ id: string; startDist: number; startW: number } | null>(null);
+  const resizeRef = useRef<{ id: string; startX: number; startW: number; rectW: number } | null>(null);
+  const [ktpUrl, setKtpUrl] = useState("");
+  const [ktpAspect, setKtpAspect] = useState(1.586);
+  const [crop, setCrop] = useState({ x: 0.66, y: 0.58, w: 0.31, h: 0.3 });
+  const [ktpThreshold, setKtpThreshold] = useState(165);
+  const [ktpInk, setKtpInk] = useState("#1e3a8a");
+  const ktpCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ktpWrapRef = useRef<HTMLDivElement>(null);
+  const cropDragRef = useRef<{ mode: "move" | "resize"; startX: number; startY: number; orig: { x: number; y: number; w: number; h: number }; rectW: number; rectH: number } | null>(null);
 
   useEffect(() => {
     let local: SigStore | null = null;
@@ -408,6 +419,130 @@ export default function SignatureStudio() {
       setMessage("Gambar tanda tangan siap. Periksa pratinjaunya, beri label, lalu simpan.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gambar gagal diproses.");
+    }
+  };
+
+  /* ---------- ekstrak tanda tangan dari foto KTP ---------- */
+  const KTP_CROP = { x: 0.66, y: 0.58, w: 0.31, h: 0.3 };
+
+  const extractKtp = useCallback((box = crop, threshold = ktpThreshold, inkColor = ktpInk) => {
+    const source = ktpCanvasRef.current;
+    if (!source) return;
+    const sx = Math.round(box.x * source.width);
+    const sy = Math.round(box.y * source.height);
+    const sw = Math.max(10, Math.round(box.w * source.width));
+    const sh = Math.max(10, Math.round(box.h * source.height));
+    const scale = Math.min(1, 1000 / sw);
+    const out = document.createElement("canvas");
+    out.width = Math.max(10, Math.round(sw * scale));
+    out.height = Math.max(10, Math.round(sh * scale));
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    const img = ctx.getImageData(0, 0, out.width, out.height);
+    const d = img.data;
+    const inkRgb = inkColor === "asli" ? null : [
+      parseInt(inkColor.slice(1, 3), 16),
+      parseInt(inkColor.slice(3, 5), 16),
+      parseInt(inkColor.slice(5, 7), 16),
+    ];
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // Tinta tanda tangan jauh lebih gelap dari latar KTP; pola latar
+      // yang terang ikut hilang, goresan tinta jadi pekat.
+      const alpha = clamp((threshold - lum) / 70, 0, 1);
+      if (inkRgb) { d[i] = inkRgb[0]; d[i + 1] = inkRgb[1]; d[i + 2] = inkRgb[2]; }
+      d[i + 3] = Math.round(255 * alpha);
+    }
+    ctx.putImageData(img, 0, 0);
+    const trimmed = trimCanvas(out);
+    if (!trimmed) {
+      setError("Tanda tangan belum terbaca dari area itu. Geser kotak ke posisi tanda tangan di bawah foto KTP, atau naikkan kepekaan tinta.");
+      return;
+    }
+    setDraft(trimmed);
+    setError("");
+    setKind("tanda-tangan");
+    if (!label) setLabel("Tanda tangan dari KTP");
+    setMessage("Tanda tangan berhasil diekstrak. Periksa pratinjaunya, atur kotak/kepekaan bila perlu, lalu simpan ke pustaka.");
+  }, [crop, ktpThreshold, ktpInk, label]);
+
+  const onUploadKtp = async (file: File | undefined) => {
+    if (!file) return;
+    setError("");
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Browser tidak dapat memproses foto.");
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close?.();
+      ktpCanvasRef.current = canvas;
+      setKtpUrl(canvas.toDataURL("image/jpeg", 0.92));
+      setKtpAspect(canvas.width / canvas.height);
+      setCrop(KTP_CROP);
+      // Langsung coba ekstrak dari posisi standar tanda tangan KTP
+      // (di bawah foto, kanan bawah) agar tinggal periksa hasilnya.
+      window.setTimeout(() => extractKtp(KTP_CROP, ktpThreshold, ktpInk), 50);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Foto KTP gagal dibaca.");
+    }
+  };
+
+  const rotateKtp = () => {
+    const source = ktpCanvasRef.current;
+    if (!source) return;
+    const out = document.createElement("canvas");
+    out.width = source.height;
+    out.height = source.width;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    ctx.translate(out.width / 2, out.height / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(source, -source.width / 2, -source.height / 2);
+    ktpCanvasRef.current = out;
+    setKtpUrl(out.toDataURL("image/jpeg", 0.92));
+    setKtpAspect(out.width / out.height);
+    setCrop(KTP_CROP);
+    window.setTimeout(() => extractKtp(KTP_CROP, ktpThreshold, ktpInk), 50);
+  };
+
+  const onCropDown = (e: React.PointerEvent<HTMLDivElement>, mode: "move" | "resize") => {
+    e.preventDefault();
+    e.stopPropagation();
+    const wrap = ktpWrapRef.current;
+    if (!wrap) return;
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    const rect = wrap.getBoundingClientRect();
+    cropDragRef.current = { mode, startX: e.clientX, startY: e.clientY, orig: { ...crop }, rectW: rect.width, rectH: rect.height };
+  };
+  const onCropMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = cropDragRef.current;
+    if (!drag) return;
+    e.preventDefault();
+    const dx = (e.clientX - drag.startX) / drag.rectW;
+    const dy = (e.clientY - drag.startY) / drag.rectH;
+    if (drag.mode === "move") {
+      setCrop({
+        ...drag.orig,
+        x: clamp(drag.orig.x + dx, 0, 1 - drag.orig.w),
+        y: clamp(drag.orig.y + dy, 0, 1 - drag.orig.h),
+      });
+    } else {
+      setCrop({
+        ...drag.orig,
+        w: clamp(drag.orig.w + dx, 0.08, 1 - drag.orig.x),
+        h: clamp(drag.orig.h + dy, 0.08, 1 - drag.orig.y),
+      });
+    }
+  };
+  const onCropUp = () => {
+    if (cropDragRef.current) {
+      cropDragRef.current = null;
+      extractKtp();
     }
   };
 
@@ -611,21 +746,62 @@ export default function SignatureStudio() {
     e.preventDefault();
     e.stopPropagation();
     setSelectedPlacementId(p.id);
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 2) {
+      // Cubit dua jari di tanda tangan = ubah ukuran tanda tangan,
+      // bukan zoom layar.
+      const [a, b] = [...pointersRef.current.values()];
+      pinchRef.current = { id: p.id, startDist: Math.hypot(a.x - b.x, a.y - b.y) || 1, startW: p.w };
+      dragRef.current = null;
+      return;
+    }
     const wrap = previewWrapRef.current;
     if (!wrap) return;
     const rect = wrap.getBoundingClientRect();
     dragRef.current = { id: p.id, startX: e.clientX, startY: e.clientY, origX: p.x, origY: p.y, rectW: rect.width, rectH: rect.height };
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
   };
   const onPlacementMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    const pinch = pinchRef.current;
+    if (pinch && pointersRef.current.size >= 2) {
+      e.preventDefault();
+      const [a, b] = [...pointersRef.current.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      updatePlacement(pinch.id, { w: clamp(pinch.startW * (dist / pinch.startDist), 0.08, 0.6) });
+      return;
+    }
     const drag = dragRef.current;
     if (!drag) return;
+    e.preventDefault();
     const p = placements.find((x) => x.id === drag.id);
     if (!p) return;
     updatePlacement(drag.id, {
       x: clamp(drag.origX + (e.clientX - drag.startX) / drag.rectW, 0, 1 - p.w),
       y: clamp(drag.origY + (e.clientY - drag.startY) / drag.rectH, 0, 0.97),
     });
+  };
+  const onPlacementUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) dragRef.current = null;
+  };
+  const onResizeDown = (e: React.PointerEvent<HTMLButtonElement>, p: Placement) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedPlacementId(p.id);
+    const wrap = previewWrapRef.current;
+    if (!wrap) return;
+    (e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);
+    resizeRef.current = { id: p.id, startX: e.clientX, startW: p.w, rectW: wrap.getBoundingClientRect().width };
+  };
+  const onResizeMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const resize = resizeRef.current;
+    if (!resize) return;
+    e.preventDefault();
+    updatePlacement(resize.id, { w: clamp(resize.startW + (e.clientX - resize.startX) / resize.rectW, 0.08, 0.6) });
   };
 
   const sigOf = (p: Placement) => store.signatures.find((s) => s.id === p.signatureId) ?? null;
@@ -772,11 +948,12 @@ export default function SignatureStudio() {
 
       <section aria-label="Buat tanda tangan" className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
         <h3 className="text-base font-bold">{editingId ? "Edit tanda tangan" : "Langkah 1 · Buat tanda tangan"}</h3>
-        <div className="mt-4 grid grid-cols-3 gap-2" role="tablist" aria-label="Cara membuat tanda tangan">
+        <div className="mt-4 grid grid-cols-4 gap-2" role="tablist" aria-label="Cara membuat tanda tangan">
           {([
             { id: "gambar", label: "Gambar", icon: PenLine },
             { id: "ketik", label: "Ketik", icon: Type },
-            { id: "unggah", label: "Unggah foto", icon: ImageUp },
+            { id: "unggah", label: "Unggah", icon: ImageUp },
+            { id: "ktp", label: "Dari KTP", icon: IdCard },
           ] as const).map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
               className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-bold shadow-sm ${tab === t.id ? "accent-gradient border-transparent text-white" : "border-slate-200 bg-white text-ink"}`}>
@@ -844,6 +1021,80 @@ export default function SignatureStudio() {
                 Hapus latar putih otomatis
               </label>
             </div>
+          </div>
+        )}
+
+        {tab === "ktp" && (
+          <div className="mt-4 rounded-3xl border-2 border-dashed border-slate-300 bg-slate-50/60 p-4">
+            <p className="flex items-center gap-2 text-sm font-semibold"><IdCard size={17} className="text-teal" /> Ekstrak tanda tangan dari foto KTP</p>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Unggah foto KTP, tanda tangannya langsung dicoba diambil dari posisi standar di bawah foto. Geser kotak merah muda bila posisinya meleset, lalu atur kepekaan tinta sampai goresannya bersih. Foto KTP hanya diproses di browser ini — tidak diunggah dan tidak disimpan; yang tersimpan hanya hasil ekstrak tanda tangannya bila kamu menekan simpan. Gunakan hanya tanda tangan milikmu atau dengan izin pemiliknya.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <label className={`${btnClass} cursor-pointer`}>
+                <ImageUp size={15} /> {ktpUrl ? "Ganti foto KTP" : "Unggah foto KTP"}
+                <input type="file" accept="image/*" className="sr-only"
+                  onChange={(e) => { void onUploadKtp(e.target.files?.[0]); e.target.value = ""; }} />
+              </label>
+              {ktpUrl && (
+                <>
+                  <button type="button" onClick={rotateKtp} className={ghostClass}><RotateCw size={15} /> Putar foto</button>
+                  <button type="button" onClick={() => { setCrop(KTP_CROP); extractKtp(KTP_CROP); }} className={ghostClass}><Crop size={15} /> Posisi standar</button>
+                  <button type="button" onClick={() => extractKtp()} className={btnClass}><WandSparkles size={15} /> Ekstrak tanda tangan</button>
+                </>
+              )}
+            </div>
+            {ktpUrl && (
+              <>
+                <div ref={ktpWrapRef} className="relative mx-auto mt-4 w-full max-w-xl select-none overflow-hidden rounded-2xl bg-white shadow-card"
+                  style={{ aspectRatio: String(ktpAspect), touchAction: "manipulation" }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- foto KTP user, hanya pratinjau lokal */}
+                  <img src={ktpUrl} alt="Foto KTP untuk ekstrak tanda tangan" draggable={false} className="pointer-events-none block h-full w-full object-cover" />
+                  <div role="button" tabIndex={0} aria-label="Kotak area tanda tangan. Seret untuk memindahkan, tarik pojok kanan bawah untuk mengubah ukuran."
+                    onPointerDown={(e) => onCropDown(e, "move")}
+                    onPointerMove={onCropMove}
+                    onPointerUp={onCropUp}
+                    onPointerCancel={onCropUp}
+                    className="absolute touch-none rounded-lg border-2 border-rose-600"
+                    style={{
+                      left: `${crop.x * 100}%`, top: `${crop.y * 100}%`,
+                      width: `${crop.w * 100}%`, height: `${crop.h * 100}%`,
+                      boxShadow: "0 0 0 9999px rgba(30,8,24,.45)", cursor: "grab",
+                    }}>
+                    <span className="pointer-events-none absolute -top-6 left-0 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">Area tanda tangan</span>
+                    <div aria-hidden="true"
+                      onPointerDown={(e) => onCropDown(e, "resize")}
+                      onPointerMove={onCropMove}
+                      onPointerUp={onCropUp}
+                      onPointerCancel={onCropUp}
+                      className="absolute -bottom-3.5 -right-3.5 flex h-8 w-8 touch-none items-center justify-center rounded-full bg-rose-600 text-white shadow-lg ring-2 ring-white">
+                      <MoveDiagonal2 size={15} />
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-muted">
+                    Kepekaan tinta {ktpThreshold} — naikkan bila goresan putus-putus, turunkan bila latar ikut terbawa
+                    <input type="range" min={90} max={220} value={ktpThreshold} aria-label="Kepekaan tinta"
+                      onChange={(e) => { const v = Number(e.target.value); setKtpThreshold(v); extractKtp(crop, v); }}
+                      className="mt-1 w-full accent-rose-600" style={{ touchAction: "pan-x" }} />
+                  </label>
+                  <div>
+                    <span className="mb-1 block text-xs font-semibold text-muted">Warna hasil</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[...INK_COLORS.slice(0, 3), { label: "Warna asli", value: "asli" }].map((c) => (
+                        <button key={c.value} type="button" aria-pressed={ktpInk === c.value}
+                          onClick={() => { setKtpInk(c.value); extractKtp(crop, ktpThreshold, c.value); }}
+                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold shadow-sm ${ktpInk === c.value ? "accent-border bg-rose-50" : "border-slate-200 bg-white"}`}>
+                          {c.value !== "asli" && <span className="h-3.5 w-3.5 rounded-full" style={{ background: c.value }} />}
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -967,8 +1218,23 @@ export default function SignatureStudio() {
                   <button type="button" onClick={() => setZoom(clamp(zoom + 0.25, 0.6, 2.5))} className={ghostClass} aria-label="Perbesar pratinjau"><ZoomIn size={15} /></button>
                   <button type="button" onClick={() => addPlacement(page)} className={btnClass}><Plus size={15} /> Tempel di halaman ini</button>
                 </div>
-                <p className="mt-2 text-xs text-muted">Ketuk langsung pada halaman untuk menempel di titik itu. Seret tanda tangan untuk memindahkan.</p>
-                <div className="mt-3 max-h-[75dvh] overflow-auto rounded-3xl border border-slate-200 bg-slate-100/70 p-2 sm:p-3">
+                <p className="mt-2 text-xs leading-5 text-muted">Ketuk halaman untuk menempel. Seret tanda tangan untuk menggeser — layar tidak ikut bergerak. Cubit dua jari pada tanda tangan atau tarik pojok kanan bawahnya untuk mengubah ukuran; zoom halaman pakai tombol +/− di atas.</p>
+                {selectedPlacement && (
+                  <div className="sticky top-[4.3rem] z-30 mt-3 flex items-center gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 shadow-card backdrop-blur lg:hidden">
+                    <span className="shrink-0 text-[11px] font-bold text-muted">Ukuran</span>
+                    <button type="button" aria-label="Perkecil tanda tangan"
+                      onClick={() => updatePlacement(selectedPlacement.id, { w: clamp(selectedPlacement.w - 0.02, 0.08, 0.6) })}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white shadow-sm"><Minus size={15} /></button>
+                    <input type="range" min={8} max={60} value={Math.round(selectedPlacement.w * 100)} aria-label="Ukuran tanda tangan"
+                      onChange={(e) => updatePlacement(selectedPlacement.id, { w: Number(e.target.value) / 100 })}
+                      className="min-w-0 flex-1 accent-rose-600" style={{ touchAction: "pan-x" }} />
+                    <button type="button" aria-label="Perbesar tanda tangan"
+                      onClick={() => updatePlacement(selectedPlacement.id, { w: clamp(selectedPlacement.w + 0.02, 0.08, 0.6) })}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white shadow-sm"><Plus size={15} /></button>
+                    <span className="w-10 shrink-0 text-right text-[11px] font-bold">{Math.round(selectedPlacement.w * 100)}%</span>
+                  </div>
+                )}
+                <div className="mt-3 max-h-[62dvh] overflow-auto overscroll-contain rounded-3xl border border-slate-200 bg-slate-100/70 p-2 sm:p-3 lg:max-h-[75dvh]" style={{ touchAction: "manipulation" }}>
                   <div ref={previewWrapRef} onClick={onPreviewClick}
                     className="relative mx-auto cursor-crosshair bg-white shadow-card"
                     style={{ width: `${zoom * 100}%`, aspectRatio: `${pageSize.w} / ${pageSize.h}` }}>
@@ -986,8 +1252,8 @@ export default function SignatureStudio() {
                           aria-label={`Tanda tangan ${sig.label} halaman ${p.page}. Seret untuk memindahkan.`}
                           onPointerDown={(e) => onPlacementDown(e, p)}
                           onPointerMove={onPlacementMove}
-                          onPointerUp={() => { dragRef.current = null; }}
-                          onPointerCancel={() => { dragRef.current = null; }}
+                          onPointerUp={onPlacementUp}
+                          onPointerCancel={onPlacementUp}
                           onClick={(e) => e.stopPropagation()}
                           className={`absolute touch-none select-none ${selectedPlacementId === p.id ? "rounded-lg outline-2 outline-dashed outline-rose-500" : ""}`}
                           style={{
@@ -995,12 +1261,23 @@ export default function SignatureStudio() {
                             opacity: p.opacity, transform: `rotate(${p.rotation}deg)`, cursor: "grab",
                           }}>
                           {/* eslint-disable-next-line @next/next/no-img-element -- data URL tanda tangan */}
-                          <img src={sig.image} alt="" draggable={false} className="block w-full" />
+                          <img src={sig.image} alt="" draggable={false} className="pointer-events-none block w-full" />
                           {includeName && sig.name && (
-                            <span className="block truncate text-center font-bold text-slate-900" style={{ fontSize: "clamp(8px,1.6vw,13px)" }}>{sig.name}</span>
+                            <span className="pointer-events-none block truncate text-center font-bold text-slate-900" style={{ fontSize: "clamp(8px,1.6vw,13px)" }}>{sig.name}</span>
                           )}
                           {includeRole && sig.role && (
-                            <span className="block truncate text-center text-slate-700" style={{ fontSize: "clamp(7px,1.4vw,11px)" }}>{sig.role}</span>
+                            <span className="pointer-events-none block truncate text-center text-slate-700" style={{ fontSize: "clamp(7px,1.4vw,11px)" }}>{sig.role}</span>
+                          )}
+                          {selectedPlacementId === p.id && (
+                            <button type="button" aria-label="Tarik untuk mengubah ukuran tanda tangan"
+                              onPointerDown={(e) => onResizeDown(e, p)}
+                              onPointerMove={onResizeMove}
+                              onPointerUp={() => { resizeRef.current = null; }}
+                              onPointerCancel={() => { resizeRef.current = null; }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute -bottom-3.5 -right-3.5 flex h-8 w-8 touch-none items-center justify-center rounded-full bg-rose-600 text-white shadow-lg ring-2 ring-white">
+                              <MoveDiagonal2 size={15} />
+                            </button>
                           )}
                         </div>
                       );
