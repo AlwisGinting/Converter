@@ -406,15 +406,15 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin, role 
     ["Generator Dokumen", "#generator"], ["Paket Ujian", "#paket-ujian"],
     ["Laporan & Analitik", "#analitik"], ["Koreksi & Nilai", "#koreksi"], ["Jadwal Wawancara", "#jadwal-wawancara"],
     ["Data Siswa & Kelas", "#data-siswa"], ["Pengumuman & Email", "#pengumuman"],
-    ["Presensi", "#presensi"], ["Jadwal Kelas", "#jadwal-kelas"], ["Catatan & Alarm", "#catatan"],
+    ["Presensi", "#presensi"], ["Jadwal Kelas", "#jadwal-kelas"], ["Catatan & Alarm", "#catatan"], ["Tanda Tangan & E-Sign", "#tanda-tangan"],
   ] as const).filter(([, href]) => canAccessMenu(role, href.slice(1)));
   return (
     <section aria-label="Ringkasan dashboard" className="mb-8 space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
         {cards.map((c) => (
-          <a key={c.label} href={c.href} className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <a key={c.label} href={c.href} className="rounded-3xl border border-slate-200/80 bg-white p-3.5 shadow-card sm:p-4">
             <c.icon className="text-teal" size={20} />
-            <p className="mt-2 text-2xl font-bold">{c.value}</p>
+            <p className="mt-2 text-xl font-bold sm:text-2xl">{c.value}</p>
             <p className="text-xs text-muted">{c.label}</p>
           </a>
         ))}
@@ -422,7 +422,7 @@ export function DashboardSummary({ histories, bank, pendingCount, isAdmin, role 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-muted">Jalan pintas:</span>
         {shortcuts.map(([label, href]) => (
-          <a key={href} href={href} className="rounded-full border border-white/50 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm">{label}</a>
+          <a key={href} href={href} className="inline-flex min-h-9 items-center rounded-full border border-white/50 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm">{label}</a>
         ))}
       </div>
       <TodayReminders role={role} />

@@ -6,7 +6,7 @@
  * Saat pertama login: bila server kosong dan data lokal ada, data lokal
  * diunggah (migrasi); bila server ada isinya, server yang dipakai.
  */
-export type SyncKey = "bank-soal" | "templates" | "koreksi" | "kunci-paket" | "tema" | "profil" | "catatan";
+export type SyncKey = "bank-soal" | "templates" | "koreksi" | "kunci-paket" | "tema" | "profil" | "catatan" | "tanda-tangan";
 
 const timers = new Map<SyncKey, number>();
 

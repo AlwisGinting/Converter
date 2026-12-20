@@ -6,8 +6,8 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "next dev --webpack",
-    "build": "next build --webpack",
+    "dev": "node scripts/copy-pdf-worker.mjs && next dev --webpack",
+    "build": "node scripts/copy-pdf-worker.mjs && next build --webpack",
     "start": "next start",
     "lint": "tsc --noEmit",
     "templates": "tsx scripts/create-sample-templates.ts"

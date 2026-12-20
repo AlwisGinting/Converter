@@ -42,10 +42,35 @@ html.dark .content-topbar{background:rgba(10,18,32,.5);border-bottom-color:rgba(
   .app-sidebar.collapsed .nav-item{justify-content:center;padding-left:0;padding-right:0}
   .app-sidebar .nav-item{width:100%;justify-content:flex-start}
 }
+/* ===== HP & tablet: sidebar jadi drawer, navigasi bawah seperti aplikasi ===== */
+.mobile-menu-button,.mobile-close-button,.mobile-backdrop,.mobile-bottom-nav{display:none}
 @media(max-width:1023.98px){
-  .app-sidebar .nav-group{flex-wrap:nowrap!important;overflow-x:auto;padding-bottom:.25rem;scrollbar-width:none}
-  .app-sidebar .nav-group::-webkit-scrollbar{display:none}
-  .app-sidebar .nav-item{white-space:nowrap}
+  html,body{overflow-x:clip}
+  .app-shell{display:block}
+  .app-content{padding-bottom:calc(4.9rem + env(safe-area-inset-bottom))}
+  .content-topbar{gap:.55rem;padding:.65rem .8rem}
+  .mobile-menu-button{display:flex;height:2.75rem;width:2.75rem;flex-shrink:0;align-items:center;justify-content:center;border-radius:.9rem;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.55);color:inherit;box-shadow:0 6px 18px rgba(16,42,80,.10)}
+  html.dark .mobile-menu-button{background:rgba(18,30,48,.65);border-color:rgba(160,200,255,.22)}
+  .app-sidebar{position:fixed;inset:0 auto 0 0;z-index:60;width:min(86vw,20rem);height:100dvh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;visibility:hidden;transform:translateX(-105%);transition:transform .28s ease,visibility 0s linear .28s;border-right:1px solid rgba(255,255,255,.6);background:rgba(255,244,248,.88);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);box-shadow:24px 0 60px rgba(60,10,40,.22)}
+  html.dark .app-sidebar{background:rgba(10,18,32,.9);border-right-color:rgba(160,200,255,.18)}
+  .app-sidebar.mobile-open{visibility:visible;transform:translateX(0);transition:transform .28s ease}
+  .app-sidebar .nav-item{width:100%;min-height:2.9rem;justify-content:flex-start;white-space:normal}
+  .app-sidebar nav{padding-bottom:calc(1.5rem + env(safe-area-inset-bottom))}
+  .app-sidebar .sidebar-account{display:none!important}
   .collapse-toggle{display:none!important}
+  .mobile-close-button{display:flex;height:2.5rem;width:2.5rem;flex-shrink:0;align-items:center;justify-content:center;border-radius:.8rem;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.55)}
+  html.dark .mobile-close-button{background:rgba(18,30,48,.65)}
+  .mobile-backdrop{display:block;position:fixed;inset:0;z-index:55;background:rgba(30,8,24,.42);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+  .mobile-bottom-nav{display:grid;position:fixed;left:.65rem;right:.65rem;bottom:calc(.6rem + env(safe-area-inset-bottom));z-index:50;grid-auto-flow:column;grid-auto-columns:1fr;gap:.15rem;padding:.45rem;border:1px solid rgba(255,255,255,.65);border-radius:1.35rem;background:rgba(255,255,255,.78);backdrop-filter:blur(26px) saturate(190%);-webkit-backdrop-filter:blur(26px) saturate(190%);box-shadow:0 18px 44px rgba(60,10,40,.20)}
+  html.dark .mobile-bottom-nav{background:rgba(10,18,32,.82);border-color:rgba(160,200,255,.2)}
+  .mobile-bottom-nav button{display:flex;min-height:3.15rem;flex-direction:column;align-items:center;justify-content:center;gap:.18rem;border-radius:1rem;padding:.35rem .1rem;font-size:.65rem;font-weight:700;line-height:1;color:#7a6a76}
+  html.dark .mobile-bottom-nav button{color:#a9bcd2}
+  .mobile-bottom-nav button.active{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;box-shadow:0 8px 20px rgba(219,39,119,.30)}
+  /* Cegah zoom otomatis iOS saat fokus ke isian dan jaga target sentuh nyaman */
+  input,select,textarea{font-size:16px!important}
+  input[type="checkbox"],input[type="radio"],input[type="color"],input[type="range"]{font-size:inherit!important}
+}
+@media(min-width:1024px){
+  .app-sidebar.collapsed .sidebar-brand-name{display:none!important}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

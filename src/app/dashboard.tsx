@@ -44,6 +44,8 @@ import {
   UserPlus,
   PanelLeftClose,
   PanelLeftOpen,
+  Menu,
+  Signature,
   Palette,
   Star,
   NotebookPen,
@@ -73,6 +75,7 @@ import WordTemplate from "@/app/word-template";
 import { formatTanggal } from "@/lib/format-date";
 import { NotesAlarmWatcher } from "@/app/notes";
 import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
+import SignatureStudio from "@/app/signature";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
 import { THEME_PRESETS, DEFAULT_THEME, applyTheme, readLocalTheme, type ThemeChoice } from "@/app/theme";
@@ -235,6 +238,7 @@ export default function Dashboard({
   const [dark, setDark] = useState(false);
   const [menuQuery, setMenuQuery] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useState<ThemeChoice>(DEFAULT_THEME);
   const [profile, setProfile] = useState<AppProfile>(DEFAULT_PROFILE);
   const [profileStatus, setProfileStatus] = useState("");
@@ -304,6 +308,7 @@ export default function Dashboard({
   const [approveRoles, setApproveRoles] = useState<Record<string, "guru" | "staf">>({});
   const [view, setView] = useState("dashboard");
   const go = (next: string) => {
+    setMobileNavOpen(false);
     setView(next);
     try { window.history.replaceState(null, "", `#${next}`); } catch {}
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -315,6 +320,17 @@ export default function Dashboard({
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMobileNavOpen(false); };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileNavOpen]);
   const { templates, setTemplates, activeTemplate, setActiveTemplateId } = useExamTemplates();
   const { bank, setBank } = useQuestionBank();
   const applyTemplate = (template: ExamTemplateConfig) => {
@@ -761,7 +777,10 @@ export default function Dashboard({
 
   return (
     <main className="app-shell bg-canvas text-ink">
-      <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""}`} aria-label="Navigasi utama">
+      {mobileNavOpen && (
+        <button type="button" aria-label="Tutup menu" className="mobile-backdrop" onClick={() => setMobileNavOpen(false)} />
+      )}
+      <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileNavOpen ? "mobile-open" : ""}`} aria-label="Navigasi utama">
       <header className="border-b border-slate-200/80 bg-white">
         <div className="flex w-full items-center justify-between gap-2 px-3 py-3.5">
           <button type="button" onClick={() => go("dashboard")} aria-label={`${profileName} — ke Dashboard`} title={profileName}
@@ -773,7 +792,11 @@ export default function Dashboard({
               <Star size={22} strokeWidth={2.2} />
             )}
           </button>
+          <span className="sidebar-brand-name min-w-0 flex-1 truncate text-base font-bold tracking-tight lg:hidden">{profileName}</span>
           <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Tutup menu" className="mobile-close-button">
+              <X size={18} />
+            </button>
             <span className="sidebar-account flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal/15 text-sm font-bold text-teal"
               title={userEmail || "Memuat akun..."} aria-label={userEmail || "Akun"}>
               {(userEmail || "?").trim().charAt(0).toUpperCase()}
@@ -825,6 +848,7 @@ export default function Dashboard({
             { href: "#tryout", label: "Try Out & Hasil", icon: Trophy },
             { href: "#koreksi", label: "Koreksi & Nilai", icon: GraduationCapIcon },
             { href: "#generator", label: "Generator Dokumen", icon: FileText },
+            { href: "#tanda-tangan", label: "Tanda Tangan & E-Sign", icon: Signature },
           ]},
           { group: "Star Ed", items: [
             { href: "#data-siswa", label: "Data Siswa & Kelas", icon: Users },
@@ -866,8 +890,11 @@ export default function Dashboard({
       </aside>
       <div className="app-content">
       <header className="content-topbar">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-teal text-white shadow-sm">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button type="button" onClick={() => setMobileNavOpen(true)} aria-label="Buka menu" aria-expanded={mobileNavOpen} className="mobile-menu-button">
+            <Menu size={20} />
+          </button>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-teal text-white shadow-sm sm:h-11 sm:w-11">
             {profile.logo ? (
               // eslint-disable-next-line @next/next/no-img-element -- logo data URL hasil upload user
               <img src={profile.logo} alt={`Logo ${profileName}`} className="h-full w-full object-cover" />
@@ -885,7 +912,7 @@ export default function Dashboard({
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0 text-right">
             <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-muted sm:block">Akun aktif</span>
-            <span className="block max-w-[38vw] truncate text-xs font-medium text-ink sm:max-w-72" title={userEmail || "Memuat akun..."}>
+            <span className="hidden max-w-72 truncate text-xs font-medium text-ink sm:block" title={userEmail || "Memuat akun..."}>
               {userEmail || "Memuat akun..."}
             </span>
           </div>
@@ -903,15 +930,15 @@ export default function Dashboard({
       {authError && (
         <p role="alert" className="mx-4 mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 sm:mx-6 lg:mx-8">{authError}</p>
       )}
-      <div id="dashboard" className="w-full px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+      <div id="dashboard" className="w-full px-4 pb-6 pt-5 sm:px-6 sm:pb-10 sm:pt-6 lg:px-8">
         {view === "dashboard" && (<>
-        <section className="mb-9 grid gap-8 lg:grid-cols-[1fr_auto] lg:items-end">
+        <section className="mb-6 grid gap-5 sm:mb-9 lg:grid-cols-[1fr_auto] lg:items-end">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-teal/15 bg-white px-3 py-1.5 text-xs font-semibold text-teal">
               <Sparkles size={14} className="shrink-0" />
               <span className="max-w-[78vw] truncate sm:max-w-xl">{profileName}{profileDescription ? ` · ${profileDescription}` : ""}</span>
             </div>
-            <h1 className="max-w-3xl text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
+            <h1 className="max-w-3xl text-[26px] font-bold leading-tight tracking-tight sm:text-4xl">
               Selamat datang di {profileName} —{" "}
               <span className="text-teal">satu ruang kerja untuk soal, siswa, dan jadwal.</span>
             </h1>
@@ -1356,6 +1383,7 @@ export default function Dashboard({
         </div>
         )}
         <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} role={role} view={view} />
+        {view === "tanda-tangan" && canAccessMenu(role, "tanda-tangan") && <SignatureStudio />}
         {view === "riwayat" && canAccessMenu(role, "riwayat") && (
           <div className="mb-10 w-full px-4 sm:px-6 lg:px-8">
           <section id="riwayat" className="rounded-3xl scroll-mt-24 border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
@@ -1645,6 +1673,29 @@ export default function Dashboard({
         </section>
         )}
       </div>
+      <nav aria-label="Navigasi cepat" className="mobile-bottom-nav">
+        {([
+          { id: "dashboard", label: "Beranda", icon: LayoutDashboard },
+          { id: "converter", label: "Converter", icon: FileStack },
+          { id: "data-siswa", label: "Siswa", icon: Users },
+          { id: "jadwal-wawancara", label: "Wawancara", icon: CalendarClock },
+          { id: "tanda-tangan", label: "E-Sign", icon: Signature },
+          { id: "spp", label: "SPP", icon: Wallet },
+          { id: "catatan", label: "Catatan", icon: NotebookPen },
+        ] as const).filter((item) => canAccessMenu(role, item.id)).slice(0, 4).map((item) => (
+          <button key={item.id} type="button" onClick={() => go(item.id)}
+            aria-current={view === item.id ? "page" : undefined}
+            className={view === item.id ? "active" : ""}>
+            <item.icon size={20} />
+            <span>{item.label}</span>
+          </button>
+        ))}
+        <button type="button" onClick={() => setMobileNavOpen(true)} aria-label="Buka semua menu"
+          className={mobileNavOpen ? "active" : ""}>
+          <Menu size={20} />
+          <span>Menu</span>
+        </button>
+      </nav>
     </main>
   );
 }
