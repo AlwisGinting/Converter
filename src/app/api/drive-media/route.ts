@@ -13,6 +13,7 @@ const CATEGORIES = new Set([
   "Template",
   "Logo",
   "Dokumen",
+  "Gabung Berkas",
 ]);
 // Batas badan permintaan serverless; file lebih besar tetap tersimpan
 // di perangkat dan bisa diunduh manual.

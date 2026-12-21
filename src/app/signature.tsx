@@ -16,9 +16,9 @@ import {
   Type, Undo2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadSynced, saveSynced } from "@/lib/sync-client";
+import { fetchSynced, saveSyncedDetailed } from "@/lib/sync-client";
 import { formatTanggal } from "@/lib/format-date";
-import { backupMediaQuietly, backupMediaToDrive } from "@/lib/drive-media-client";
+import { backupMediaToDrive } from "@/lib/drive-media-client";
 
 type SigKind = "tanda-tangan" | "paraf" | "cap";
 
@@ -34,6 +34,7 @@ interface SavedSignature {
   isDefault: boolean;
   createdAt: string;
   lastUsedAt: string;
+  updatedAt: string; // versi item untuk merge antar perangkat
 }
 
 interface SignHistory {
@@ -48,7 +49,14 @@ interface SignHistory {
   driveUrl?: string; // tautan cadangan di Drive desiyenipardede@gmail.com
 }
 
-interface SigStore { signatures: SavedSignature[]; history: SignHistory[] }
+interface SigStore {
+  signatures: SavedSignature[];
+  history: SignHistory[];
+  // Penanda hapus, supaya tanda tangan yang dihapus di satu perangkat
+  // tidak hidup lagi saat merge union dengan perangkat lain.
+  deletedSignatures: Array<{ id: string; deletedAt: string }>;
+  historyClearedAt: string;
+}
 
 interface Placement {
   id: string;
@@ -121,6 +129,7 @@ function normalizeStore(value: unknown): SigStore {
         isDefault: Boolean(s.isDefault),
         createdAt: str(s.createdAt, 60) || new Date().toISOString(),
         lastUsedAt: str(s.lastUsedAt, 60),
+        updatedAt: str(s.updatedAt, 60) || str(s.lastUsedAt, 60) || str(s.createdAt, 60) || new Date().toISOString(),
       };
     })
     .filter((s) => s.image);
@@ -133,9 +142,65 @@ function normalizeStore(value: unknown): SigStore {
       signatureLabel: str(h.signatureLabel, 80),
       pages: clamp(Number(h.pages) || 1, 1, 1000),
       placements: clamp(Number(h.placements) || 1, 1, 1000),
+      ...(str(h.resultName, 200) ? { resultName: str(h.resultName, 200) } : {}),
+      ...(Number(h.resultSize) > 0 ? { resultSize: Number(h.resultSize) } : {}),
+      ...(str(h.driveUrl, 500) ? { driveUrl: str(h.driveUrl, 500) } : {}),
     };
   });
-  return { signatures, history };
+  const deletedSignatures = (Array.isArray(raw.deletedSignatures) ? raw.deletedSignatures : [])
+    .slice(0, 60)
+    .map((item) => {
+      const d = (item ?? {}) as { id?: unknown; deletedAt?: unknown };
+      return { id: str(d.id, 100), deletedAt: str(d.deletedAt, 60) };
+    })
+    .filter((d) => d.id && d.deletedAt);
+  return { signatures, history, deletedSignatures, historyClearedAt: str(raw.historyClearedAt, 60) };
+}
+
+function sigVersion(s: SavedSignature): string {
+  return [s.updatedAt, s.lastUsedAt, s.createdAt].filter(Boolean).sort().at(-1) ?? "";
+}
+
+/**
+ * Merge union lokal + server: item yang hanya ada di satu sisi tetap ada,
+ * item yang sama dimenangkan versi lebih baru. Penanda hapus ikut digabung
+ * agar penghapusan menyebar, bukan dihidupkan lagi oleh perangkat lain.
+ */
+function mergeStores(local: SigStore, server: SigStore): SigStore {
+  const deleted = new Map<string, string>();
+  for (const d of [...server.deletedSignatures, ...local.deletedSignatures]) {
+    if (!deleted.has(d.id) || deleted.get(d.id)! < d.deletedAt) deleted.set(d.id, d.deletedAt);
+  }
+  const byId = new Map<string, SavedSignature>();
+  for (const item of [...server.signatures, ...local.signatures]) {
+    const prev = byId.get(item.id);
+    if (!prev || sigVersion(item) >= sigVersion(prev)) byId.set(item.id, item);
+  }
+  let signatures = [...byId.values()]
+    .filter((item) => !(deleted.get(item.id) && deleted.get(item.id)! >= sigVersion(item)))
+    .sort((a, b) => sigVersion(b).localeCompare(sigVersion(a)))
+    .slice(0, MAX_SIGNATURES);
+  const defaults = signatures.filter((x) => x.isDefault);
+  if (defaults.length > 1) {
+    const winner = defaults.sort((a, b) => sigVersion(b).localeCompare(sigVersion(a)))[0];
+    signatures = signatures.map((x) => ({ ...x, isDefault: x.id === winner.id }));
+  }
+  const historyClearedAt = [local.historyClearedAt, server.historyClearedAt].filter(Boolean).sort().at(-1) ?? "";
+  const historyById = new Map<string, SignHistory>();
+  for (const h of [...server.history, ...local.history]) {
+    const prev = historyById.get(h.id);
+    if (!prev || (h.driveUrl && !prev.driveUrl)) historyById.set(h.id, h);
+  }
+  const history = [...historyById.values()]
+    .filter((h) => !historyClearedAt || h.signedAt > historyClearedAt)
+    .sort((a, b) => b.signedAt.localeCompare(a.signedAt))
+    .slice(0, 30);
+  return {
+    signatures,
+    history,
+    deletedSignatures: [...deleted.entries()].map(([id, deletedAt]) => ({ id, deletedAt })).slice(0, 60),
+    historyClearedAt,
+  };
 }
 
 /** Potong area transparan di sekeliling gambar; kembalikan PNG data URL. */
@@ -319,11 +384,19 @@ async function deleteHistoryFiles(ids?: string[]): Promise<void> {
 }
 
 export default function SignatureStudio() {
-  const [store, setStore] = useState<SigStore>({ signatures: [], history: [] });
+  const [store, setStore] = useState<SigStore>({ signatures: [], history: [], deletedSignatures: [], historyClearedAt: "" });
+  const [syncState, setSyncState] = useState<"memuat" | "menyinkronkan" | "tersinkron" | "gagal">("memuat");
+  const [syncAt, setSyncAt] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [driveBackupStatus, setDriveBackupStatus] = useState("");
+  const storeRef = useRef(store);
+  const syncSeqRef = useRef(0);
+  const editingIdRef = useRef<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<"gambar" | "ketik" | "unggah" | "ktp">("gambar");
   const [draft, setDraft] = useState<{ image: string; width: number; height: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  useEffect(() => { editingIdRef.current = editingId; }, [editingId]);
   const [label, setLabel] = useState("");
   const [signerName, setSignerName] = useState("");
   const [signerRole, setSignerRole] = useState("");
@@ -424,26 +497,75 @@ export default function SignatureStudio() {
   const ktpWrapRef = useRef<HTMLDivElement>(null);
   const cropDragRef = useRef<{ mode: "move" | "resize"; startX: number; startY: number; orig: { x: number; y: number; w: number; h: number }; rectW: number; rectH: number } | null>(null);
 
-  useEffect(() => {
-    let local: SigStore | null = null;
-    try {
-      const raw = localStorage.getItem(STORE_KEY);
-      if (raw) { local = normalizeStore(JSON.parse(raw)); setStore(local); }
-    } catch { /* abaikan */ }
-    void loadSynced<SigStore>("tanda-tangan", local).then((synced) => {
-      if (synced) {
-        const clean = normalizeStore(synced);
-        setStore(clean);
-        try { localStorage.setItem(STORE_KEY, JSON.stringify(clean)); } catch { /* abaikan */ }
-      }
-      setLoaded(true);
-    });
-  }, []);
-
-  const persist = useCallback((next: SigStore) => {
+  const applyStore = useCallback((next: SigStore) => {
+    storeRef.current = next;
     setStore(next);
     try { localStorage.setItem(STORE_KEY, JSON.stringify(next)); } catch { /* abaikan */ }
-    saveSynced("tanda-tangan", next);
+  }, []);
+
+  /** Unggah sekarang juga (tanpa debounce) dan laporkan hasil server apa adanya. */
+  const pushStore = useCallback(async (next: SigStore): Promise<boolean> => {
+    const seq = ++syncSeqRef.current;
+    setSyncState("menyinkronkan");
+    const result = await saveSyncedDetailed("tanda-tangan", next);
+    if (seq !== syncSeqRef.current) return result.ok; // ada unggahan lebih baru
+    if (result.ok) {
+      setSyncState("tersinkron");
+      setSyncAt(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      setSyncError("");
+    } else {
+      setSyncState("gagal");
+      setSyncError(result.error ?? "Sinkronisasi gagal.");
+    }
+    return result.ok;
+  }, []);
+
+  const persist = useCallback((next: SigStore): Promise<boolean> => {
+    applyStore(next);
+    return pushStore(next);
+  }, [applyStore, pushStore]);
+
+  /** Ambil server, merge union dengan lokal, unggah balik bila hasil merge beda. */
+  const refreshFromServer = useCallback(async (): Promise<void> => {
+    if (editingIdRef.current) return; // jangan ganggu edit yang sedang berjalan
+    const result = await fetchSynced<SigStore>("tanda-tangan");
+    if (!result.ok) {
+      setSyncState((cur) => (cur === "tersinkron" ? cur : "gagal"));
+      setSyncError(result.error ?? "Gagal membaca data server.");
+      return;
+    }
+    const local = storeRef.current;
+    const server = result.data ? normalizeStore(result.data) : null;
+    const merged = server ? mergeStores(local, server) : local;
+    applyStore(merged);
+    if (!server || JSON.stringify(merged) !== JSON.stringify(server)) {
+      await pushStore(merged);
+    } else {
+      setSyncState("tersinkron");
+      setSyncAt(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      setSyncError("");
+    }
+  }, [applyStore, pushStore]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) applyStore(normalizeStore(JSON.parse(raw)));
+    } catch { /* abaikan */ }
+    void refreshFromServer().finally(() => setLoaded(true));
+    const onFocus = () => { void refreshFromServer(); };
+    const onVisible = () => { if (document.visibilityState === "visible") void refreshFromServer(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshFromServer();
+    }, 30_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya saat menu dibuka
   }, []);
 
   const selectedSig = useMemo(
@@ -728,7 +850,7 @@ export default function SignatureStudio() {
     clearStrokes();
   };
 
-  const saveSignature = () => {
+  const saveSignature = async () => {
     setError("");
     const existing = editingId ? store.signatures.find((s) => s.id === editingId) : null;
     const image = draft ?? (existing ? { image: existing.image, width: existing.width, height: existing.height } : null);
@@ -750,6 +872,7 @@ export default function SignatureStudio() {
       isDefault: makeDefault || (!existing && store.signatures.length === 0),
       createdAt: existing?.createdAt ?? now,
       lastUsedAt: existing?.lastUsedAt ?? "",
+      updatedAt: now,
     };
     if (image.image.length > MAX_IMAGE_CHARS + 60_000) {
       setError("Gambar tanda tangan terlalu besar untuk disinkronkan. Gambar ulang lebih sederhana atau unggah foto yang lebih kecil.");
@@ -763,14 +886,23 @@ export default function SignatureStudio() {
       setError("Total pustaka terlalu besar untuk disinkronkan antar perangkat. Hapus tanda tangan yang tidak dipakai atau simpan gambar yang lebih ringan.");
       return;
     }
-    persist({ ...store, signatures });
-    backupMediaQuietly(
-      new Blob([dataUrlToBytes(item.image).buffer as ArrayBuffer], { type: "image/png" }),
-      `${item.label.replace(/[^\w-]+/g, "-").toLowerCase() || "tanda-tangan"}.png`,
-      "Tanda Tangan",
-    );
     setSelectedSigId(item.id);
-    setMessage(existing ? "Tanda tangan diperbarui dan tersinkron ke akunmu." : "Tanda tangan tersimpan. Sekarang tinggal dipakai untuk e-sign dokumen.");
+    setMessage("Menyimpan dan menyinkronkan tanda tangan ke akunmu…");
+    setDriveBackupStatus("Mencadangkan gambar tanda tangan ke Drive desiyenipardede@gmail.com…");
+    const [synced, driveBackup] = await Promise.all([
+      persist({ ...store, signatures }),
+      backupMediaToDrive(
+        new Blob([dataUrlToBytes(item.image).buffer as ArrayBuffer], { type: "image/png" }),
+        `${item.label.replace(/[^\w-]+/g, "-").toLowerCase() || "tanda-tangan"}.png`,
+        "Tanda Tangan",
+      ),
+    ]);
+    setDriveBackupStatus(driveBackup.saved
+      ? "Cadangan Drive tersimpan di folder StarEd Studio/Tanda Tangan (desiyenipardede@gmail.com)."
+      : `Cadangan Drive belum tersimpan: ${driveBackup.error ?? "alasan tidak diketahui."}`);
+    setMessage(synced
+      ? (existing ? "Tanda tangan diperbarui dan sudah tersinkron ke akunmu — bisa dipakai di perangkat lain." : "Tanda tangan tersimpan dan sudah tersinkron ke akunmu — bisa dipakai di perangkat lain.")
+      : "Tanda tangan tersimpan di perangkat ini, tapi sinkronisasi ke akun gagal. Cek status sinkron di atas lalu coba lagi.");
     resetForm();
     setSignerName(item.name);
     setSignerRole(item.role);
@@ -810,8 +942,14 @@ export default function SignatureStudio() {
         setError("Setelah dibersihkan tanda tangannya kosong. Ekstrak ulang dari foto KTP dengan kotak yang lebih pas.");
         return;
       }
-      setStore((prev) => ({ ...prev, signatures: prev.signatures.map((x) => (x.id === s.id ? { ...x, image: trimmed.image, width: trimmed.width, height: trimmed.height } : x)) }));
-      setMessage(`"${s.label}" sudah diperbaiki otomatis: pola latar dibuang, goresan dipekatkan.`);
+      const now = new Date().toISOString();
+      const synced = await persist({
+        ...storeRef.current,
+        signatures: storeRef.current.signatures.map((x) => (x.id === s.id ? { ...x, image: trimmed.image, width: trimmed.width, height: trimmed.height, updatedAt: now } : x)),
+      });
+      setMessage(synced
+        ? `"${s.label}" sudah diperbaiki otomatis dan tersinkron: pola latar dibuang, goresan dipekatkan.`
+        : `"${s.label}" sudah diperbaiki di perangkat ini, tapi sinkronisasi gagal — coba lagi dari status sinkron di atas.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Tanda tangan gagal dibersihkan.");
     }
@@ -819,7 +957,11 @@ export default function SignatureStudio() {
 
   const deleteSignature = (s: SavedSignature) => {
     if (!window.confirm(`Hapus "${s.label}" dari pustaka? Dokumen yang sudah ditandatangani tidak berubah.`)) return;
-    persist({ ...store, signatures: store.signatures.filter((x) => x.id !== s.id) });
+    void persist({
+      ...store,
+      signatures: store.signatures.filter((x) => x.id !== s.id),
+      deletedSignatures: [{ id: s.id, deletedAt: new Date().toISOString() }, ...store.deletedSignatures].slice(0, 60),
+    });
     setPlacements((prev) => prev.filter((p) => p.signatureId !== s.id));
     if (editingId === s.id) resetForm();
   };
@@ -1184,16 +1326,21 @@ export default function SignatureStudio() {
     }, ...store.history].slice(0, 30);
     const dropped = store.history.filter((h) => !nextHistory.some((n) => n.id === h.id)).map((h) => h.id);
     if (dropped.length) void deleteHistoryFiles(dropped).catch(() => undefined);
-    persist({
-      signatures: store.signatures.map((s) => (placements.some((p) => p.signatureId === s.id) ? { ...s, lastUsedAt: now } : s)),
+    const synced = await persist({
+      ...storeRef.current,
+      signatures: storeRef.current.signatures.map((s) => (placements.some((p) => p.signatureId === s.id) ? { ...s, lastUsedAt: now } : s)),
       history: nextHistory,
     });
     if (!saved) {
       setMessage("Dokumen selesai, tapi file hasilnya gagal disimpan ke riwayat di perangkat ini (penyimpanan browser penuh?). Simpan file unduhannya baik-baik.");
-    } else if (driveBackup.saved) {
-      showToast("Hasil tersimpan di riwayat dan dicadangkan ke Drive desiyenipardede@gmail.com.");
-    } else if (driveBackup.error) {
-      showToast(`Hasil tersimpan di riwayat perangkat ini. Cadangan Drive belum tersimpan: ${driveBackup.error}`);
+    } else if (driveBackup.saved && synced) {
+      showToast("Hasil tersimpan di riwayat, tersinkron, dan dicadangkan ke Drive desiyenipardede@gmail.com — bisa diunduh di perangkat lain.");
+      setDriveBackupStatus("Cadangan Drive hasil e-sign tersimpan di folder StarEd Studio/Hasil E-Sign (desiyenipardede@gmail.com).");
+    } else if (!driveBackup.saved) {
+      showToast(`Hasil tersimpan di riwayat perangkat ini, tapi cadangan Drive GAGAL: ${driveBackup.error ?? "alasan tidak diketahui."} File belum bisa dibuka di perangkat lain — pakai tombol “Cadangkan ke Drive” di baris riwayat untuk mencoba lagi.`);
+      setDriveBackupStatus(`Cadangan Drive hasil e-sign belum tersimpan: ${driveBackup.error ?? "alasan tidak diketahui."}`);
+    } else if (!synced) {
+      showToast("Hasil dicadangkan ke Drive, tapi riwayatnya gagal tersinkron ke akun — coba lagi dari status sinkron di atas agar muncul di perangkat lain.");
     }
   };
 
@@ -1206,7 +1353,7 @@ export default function SignatureStudio() {
       return;
     }
     if (!ready) {
-      const text = `File hasil "${h.fileName}" tidak tersimpan di perangkat ini. Riwayat lama (sebelum perbaikan ini) hanya mencatat namanya, dan file hasil hanya ada di perangkat tempat menandatangani. Unggah dokumennya dan tandatangani sekali lagi — setelah itu hasilnya bisa diunduh dari riwayat kapan pun di perangkat ini.`;
+      const text = `File hasil "${h.fileName}" belum ada di perangkat ini dan belum punya cadangan Drive. File itu masih ada di perangkat asal tempat menandatangani: buka menu Tanda Tangan & E-Sign di perangkat asal, lalu tekan “Cadangkan ke Drive” pada baris riwayat ini. Setelah itu file bisa diunduh di perangkat mana pun.`;
       setError(text);
       showToast("File hasil tidak ada di perangkat ini — tandatangani ulang sekali, lalu hasilnya tersimpan di riwayat.");
       return;
@@ -1216,8 +1363,33 @@ export default function SignatureStudio() {
     void deliverSigned(ready.file, h.resultName ?? h.fileName, mode);
   };
 
+  const [backingUpId, setBackingUpId] = useState("");
+  const retryDriveBackup = async (h: SignHistory) => {
+    const ready = historyFiles[h.id];
+    if (!ready) {
+      setError(`File "${h.resultName ?? h.fileName}" tidak ada di perangkat ini, jadi tidak bisa dicadangkan dari sini. Buka menu ini di perangkat asal tempat menandatangani, lalu tekan “Cadangkan ke Drive” pada baris riwayat yang sama.`);
+      return;
+    }
+    setBackingUpId(h.id);
+    const result = await backupMediaToDrive(ready.file, h.resultName ?? h.fileName, "Hasil E-Sign");
+    setBackingUpId("");
+    if (result.saved && result.url) {
+      const synced = await persist({
+        ...storeRef.current,
+        history: storeRef.current.history.map((x) => (x.id === h.id ? { ...x, driveUrl: result.url ?? undefined } : x)),
+      });
+      showToast(synced
+        ? "Berhasil dicadangkan ke Drive dan tersinkron — sekarang bisa diunduh di perangkat lain."
+        : "Berhasil dicadangkan ke Drive, tapi tautannya gagal tersinkron ke akun — coba sinkron lagi.");
+      setDriveBackupStatus("Cadangan Drive hasil e-sign tersimpan di folder StarEd Studio/Hasil E-Sign (desiyenipardede@gmail.com).");
+    } else {
+      setError(`Cadangan Drive gagal: ${result.error ?? "alasan tidak diketahui."} File tetap aman di perangkat ini; coba lagi setelah Drive tujuan terhubung.`);
+      setDriveBackupStatus(`Cadangan Drive hasil e-sign belum tersimpan: ${result.error ?? "alasan tidak diketahui."}`);
+    }
+  };
+
   const clearHistory = () => {
-    persist({ ...store, history: [] });
+    void persist({ ...store, history: [], historyClearedAt: new Date().toISOString() });
     void deleteHistoryFiles().catch(() => undefined);
   };
 
@@ -1537,13 +1709,23 @@ export default function SignatureStudio() {
             </select></div>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={saveSignature} className={btnClass}><Check size={15} /> {editingId ? "Simpan perubahan" : "Simpan ke pustaka"}</button>
+          <button type="button" onClick={() => void saveSignature()} className={btnClass}><Check size={15} /> {editingId ? "Simpan perubahan" : "Simpan ke pustaka"}</button>
           {editingId && <button type="button" onClick={resetForm} className={ghostClass}><X size={15} /> Batal edit</button>}
           <label className="flex min-h-11 items-center gap-2 text-xs font-semibold text-muted">
             <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} className="h-4 w-4 accent-rose-600" />
             Jadikan tanda tangan utama
           </label>
-          <span className="text-xs text-muted">{store.signatures.length}/{MAX_SIGNATURES} tersimpan · tersinkron ke akunmu</span>
+          <span className="text-xs text-muted">{store.signatures.length}/{MAX_SIGNATURES} tersimpan</span>
+          <span role="status" className={`text-xs font-bold ${syncState === "gagal" ? "text-rose-700" : "text-teal"}`}>
+            {syncState === "memuat" && "Memuat dari server…"}
+            {syncState === "menyinkronkan" && "Menyinkronkan ke akunmu…"}
+            {syncState === "tersinkron" && `Tersinkron ke akunmu${syncAt ? ` pukul ${syncAt}` : ""} — tersedia di perangkat lain`}
+            {syncState === "gagal" && `Sinkronisasi gagal: ${syncError}`}
+          </span>
+          {syncState === "gagal" && (
+            <button type="button" onClick={() => void refreshFromServer()} className={ghostClass}>Coba sinkron lagi</button>
+          )}
+          {driveBackupStatus && <span role="status" className="text-xs font-semibold text-muted">{driveBackupStatus}</span>}
         </div>
       </section>
 
@@ -1593,7 +1775,7 @@ export default function SignatureStudio() {
                   <button type="button" onClick={() => editSignature(s)} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold shadow-sm"><Pencil size={13} /> Edit</button>
                   {!s.isDefault && (
                     <button type="button" title="Jadikan utama" aria-label={`Jadikan ${s.label} utama`}
-                      onClick={() => persist({ ...store, signatures: store.signatures.map((x) => ({ ...x, isDefault: x.id === s.id })) })}
+                      onClick={() => void persist({ ...store, signatures: store.signatures.map((x) => ({ ...x, isDefault: x.id === s.id, updatedAt: x.id === s.id ? new Date().toISOString() : x.updatedAt })) })}
                       className="inline-flex min-h-10 items-center rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold shadow-sm"><Star size={13} /></button>
                   )}
                   <button type="button" title="Perbaiki otomatis: buang pola latar, pekatkan goresan" aria-label={`Bersihkan ${s.label}`}
@@ -1891,15 +2073,21 @@ export default function SignatureStudio() {
                   <span className="text-muted">
                     {h.signatureLabel} · {h.placements} tempelan · {h.pages} halaman · {formatTanggal(h.signedAt)}
                     {h.resultSize ? ` · ${Math.max(1, Math.round(h.resultSize / 1024))} KB` : ""}
-                    {h.resultName ? (historyFiles[h.id] ? " · file siap diunduh" : h.driveUrl ? " · ada di Drive" : " · file tidak ada di perangkat ini") : " · riwayat lama, file tidak tersimpan"}
+                    {h.resultName ? (historyFiles[h.id] ? (h.driveUrl ? " · file di perangkat ini + cadangan Drive" : " · file hanya di perangkat ini, belum dicadangkan ke Drive") : h.driveUrl ? " · file ada di Drive, bisa diunduh di perangkat ini" : " · file hanya ada di perangkat asal — cadangkan ke Drive dari perangkat asal agar bisa dibuka di sini") : " · riwayat lama, file tidak tersimpan"}
                   </span>
                 </span>
                 <span className="flex shrink-0 gap-1.5">
                   {h.driveUrl && (
                     <a href={h.driveUrl} target="_blank" rel="noreferrer"
                       className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-700 shadow-sm">
-                      Drive
+                      <Download size={13} /> Unduh dari Drive
                     </a>
+                  )}
+                  {!h.driveUrl && historyFiles[h.id] && (
+                    <button type="button" disabled={backingUpId === h.id} onClick={() => void retryDriveBackup(h)}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-800 shadow-sm disabled:opacity-50">
+                      {backingUpId === h.id ? "Mencadangkan…" : "Cadangkan ke Drive"}
+                    </button>
                   )}
                   <button type="button" onClick={() => downloadHistory(h, "download")}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm">

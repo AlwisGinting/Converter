@@ -49,6 +49,7 @@ import {
   Palette,
   Star,
   NotebookPen,
+  Files,
 } from "lucide-react";
 import {
   FormEvent,
@@ -76,6 +77,7 @@ import { formatTanggal } from "@/lib/format-date";
 import { NotesAlarmWatcher } from "@/app/notes";
 import Modules, { DashboardSummary, useQuestionBank } from "@/app/modules";
 import SignatureStudio from "@/app/signature";
+import MergeFiles from "@/app/merge-files";
 import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
 import { THEME_PRESETS, DEFAULT_THEME, applyTheme, readLocalTheme, type ThemeChoice } from "@/app/theme";
@@ -851,6 +853,7 @@ export default function Dashboard({
             { href: "#koreksi", label: "Koreksi & Nilai", icon: GraduationCapIcon },
             { href: "#generator", label: "Generator Dokumen", icon: FileText },
             { href: "#tanda-tangan", label: "Tanda Tangan & E-Sign", icon: Signature },
+            { href: "#gabung-berkas", label: "Gabung Berkas", icon: Files },
           ]},
           { group: "Star Ed", items: [
             { href: "#data-siswa", label: "Data Siswa & Kelas", icon: Users },
@@ -1386,6 +1389,7 @@ export default function Dashboard({
         )}
         <Modules histories={histories} bank={bank} setBank={setBank} previewResults={previewResults} template={{ ...activeTemplate, columns, paperSize }} role={role} view={view} />
         {view === "tanda-tangan" && canAccessMenu(role, "tanda-tangan") && <SignatureStudio />}
+        {view === "gabung-berkas" && canAccessMenu(role, "gabung-berkas") && <MergeFiles />}
         {view === "riwayat" && canAccessMenu(role, "riwayat") && (
           <div className="mb-10 w-full px-4 sm:px-6 lg:px-8">
           <section id="riwayat" className="rounded-3xl scroll-mt-24 border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
