@@ -360,6 +360,39 @@ export default function SignatureStudio() {
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [docHash, setDocHash] = useState("");
   const [hasLayout, setHasLayout] = useState(false);
+  const [historyFiles, setHistoryFiles] = useState<Record<string, { url: string; file: File }>>({});
+  const [toast, setToast] = useState("");
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast((cur) => (cur === text ? "" : cur)), 5000);
+  }, []);
+
+  // Muat file hasil riwayat lebih dulu, supaya klik Unduh/Bagikan langsung
+  // bekerja dalam gestur ketukan yang sama. Safari iOS menolak unduhan dan
+  // lembar bagikan yang dibuka setelah proses async (dianggap tanpa izin
+  // pengguna), sehingga sebelumnya klik terasa tidak bereaksi apa-apa.
+  useEffect(() => {
+    let cancelled = false;
+    const urls: string[] = [];
+    void (async () => {
+      const next: Record<string, { url: string; file: File }> = {};
+      for (const h of store.history.slice(0, 15)) {
+        if (!h.resultName) continue;
+        try {
+          const blob = await loadHistoryFile(h.id);
+          if (!blob || cancelled) continue;
+          const url = URL.createObjectURL(blob);
+          urls.push(url);
+          next[h.id] = { url, file: new File([blob], h.resultName, { type: blob.type }) };
+        } catch { /* file tidak ada di perangkat ini */ }
+      }
+      if (!cancelled) setHistoryFiles(next);
+    })();
+    return () => {
+      cancelled = true;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [store.history]);
   useEffect(() => {
     try { setHasLayout(Boolean(localStorage.getItem("stared-sig-layout"))); } catch { /* abaikan */ }
   }, []);
@@ -1094,16 +1127,28 @@ export default function SignatureStudio() {
   const sigOf = (p: Placement) => store.signatures.find((s) => s.id === p.signatureId) ?? null;
 
   const deliverSigned = async (blob: Blob, fileName: string, mode: "download" | "share") => {
-    if (mode === "share") {
+    const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    // Di iOS, unduhan blob sering senyap/tidak terlihat. Lembar bagikan
+    // memberi pilihan jelas: Simpan ke File, WhatsApp, email, dll.
+    if (mode === "share" || isIos) {
       const file = new File([blob], fileName, { type: blob.type });
       const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
       if (nav.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: fileName });
-        return;
+        try {
+          await navigator.share({ files: [file], title: fileName });
+          showToast(mode === "share" ? "File siap dibagikan." : "Pilih “Simpan ke File” untuk menyimpan hasil unduhan.");
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return; // pengguna membatalkan
+          // Selain dibatalkan: lanjut ke unduhan biasa di bawah.
+        }
+      } else if (mode === "share") {
+        setMessage("Browser ini belum mendukung bagikan file, jadi dokumennya diunduh — kirim manual dari folder unduhan.");
       }
-      setMessage("Browser ini belum mendukung bagikan file, jadi dokumennya diunduh — kirim manual dari folder unduhan.");
     }
     downloadBlob(blob, fileName);
+    showToast(`Mengunduh ${fileName} — cek folder unduhan atau ikon unduhan di browser.`);
   };
 
   const recordHistory = async (fileName: string, resultBlob: Blob, resultName: string) => {
@@ -1132,19 +1177,18 @@ export default function SignatureStudio() {
     }
   };
 
-  const downloadHistory = async (h: SignHistory, mode: "download" | "share") => {
+  const downloadHistory = (h: SignHistory, mode: "download" | "share") => {
     setError("");
-    try {
-      const blob = await loadHistoryFile(h.id);
-      if (!blob) {
-        setError(`File hasil "${h.fileName}" tidak tersimpan di perangkat ini. Riwayat lama (sebelum perbaikan ini) hanya mencatat namanya, dan file hasil hanya ada di perangkat tempat menandatangani. Unggah dokumennya dan tandatangani sekali lagi — setelah itu hasilnya bisa diunduh dari riwayat kapan pun di perangkat ini.`);
-        return;
-      }
-      await deliverSigned(blob, h.resultName ?? h.fileName, mode);
-      setMessage(mode === "share" ? "File hasil siap dibagikan." : "File hasil dari riwayat sudah diunduh.");
-    } catch {
-      setError("File hasil gagal dibaca dari penyimpanan perangkat. Coba lagi, atau tandatangani ulang dokumennya.");
+    const ready = historyFiles[h.id];
+    if (!ready) {
+      const text = `File hasil "${h.fileName}" tidak tersimpan di perangkat ini. Riwayat lama (sebelum perbaikan ini) hanya mencatat namanya, dan file hasil hanya ada di perangkat tempat menandatangani. Unggah dokumennya dan tandatangani sekali lagi — setelah itu hasilnya bisa diunduh dari riwayat kapan pun di perangkat ini.`;
+      setError(text);
+      showToast("File hasil tidak ada di perangkat ini — tandatangani ulang sekali, lalu hasilnya tersimpan di riwayat.");
+      return;
     }
+    // Sengaja tanpa await sebelum ini: lembar bagikan/unduhan harus dibuka
+    // langsung dari ketukan pengguna agar tidak ditolak Safari.
+    void deliverSigned(ready.file, h.resultName ?? h.fileName, mode);
   };
 
   const clearHistory = () => {
@@ -1261,6 +1305,11 @@ export default function SignatureStudio() {
 
   return (
     <div className="mb-10 w-full space-y-5 px-4 sm:px-6 lg:px-8">
+      {toast && (
+        <div role="status" className="fixed inset-x-4 bottom-28 z-50 mx-auto max-w-md rounded-2xl bg-slate-900/95 px-4 py-3 text-center text-xs font-bold leading-5 text-white shadow-2xl lg:bottom-8">
+          {toast}
+        </div>
+      )}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -1807,14 +1856,15 @@ export default function SignatureStudio() {
                   <span className="text-muted">
                     {h.signatureLabel} · {h.placements} tempelan · {h.pages} halaman · {formatTanggal(h.signedAt)}
                     {h.resultSize ? ` · ${Math.max(1, Math.round(h.resultSize / 1024))} KB` : ""}
+                    {h.resultName ? (historyFiles[h.id] ? " · file siap diunduh" : " · file tidak ada di perangkat ini") : " · riwayat lama, file tidak tersimpan"}
                   </span>
                 </span>
                 <span className="flex shrink-0 gap-1.5">
-                  <button type="button" onClick={() => void downloadHistory(h, "download")}
+                  <button type="button" onClick={() => downloadHistory(h, "download")}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm">
                     <Download size={13} /> Unduh
                   </button>
-                  <button type="button" onClick={() => void downloadHistory(h, "share")} aria-label={`Bagikan ${h.resultName ?? h.fileName}`}
+                  <button type="button" onClick={() => downloadHistory(h, "share")} aria-label={`Bagikan ${h.resultName ?? h.fileName}`}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm">
                     <Share2 size={13} /> Bagikan
                   </button>
