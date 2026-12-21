@@ -42,6 +42,8 @@ interface SignHistory {
   signatureLabel: string;
   pages: number;
   placements: number;
+  resultName?: string; // nama file hasil; isinya tersimpan di perangkat (IndexedDB)
+  resultSize?: number;
 }
 
 interface SigStore { signatures: SavedSignature[]; history: SignHistory[] }
@@ -267,6 +269,51 @@ function cleanInkAlpha(img: ImageData): void {
   for (let i = 0; i < n; i++) {
     d[i * 4 + 3] = Math.round(255 * Math.pow(med[i], 1.7));
   }
+}
+
+/* File hasil penandatanganan disimpan di perangkat ini (IndexedDB),
+   supaya bisa diunduh/dibagikan lagi dari riwayat tanpa tanda tangan ulang.
+   Tidak ikut tersinkron ke server. */
+const HISTORY_DB = "stared-esign-files";
+function openHistoryDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(HISTORY_DB, 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore("files"); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function saveHistoryFile(id: string, blob: Blob): Promise<void> {
+  const db = await openHistoryDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("files", "readwrite");
+    tx.objectStore("files").put(blob, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+async function loadHistoryFile(id: string): Promise<Blob | null> {
+  const db = await openHistoryDb();
+  const blob = await new Promise<Blob | null>((resolve, reject) => {
+    const req = db.transaction("files", "readonly").objectStore("files").get(id);
+    req.onsuccess = () => resolve((req.result as Blob) ?? null);
+    req.onerror = () => reject(req.error);
+  });
+  db.close();
+  return blob;
+}
+async function deleteHistoryFiles(ids?: string[]): Promise<void> {
+  const db = await openHistoryDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("files", "readwrite");
+    const store = tx.objectStore("files");
+    if (ids) ids.forEach((id) => store.delete(id));
+    else store.clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
 }
 
 export default function SignatureStudio() {
@@ -1059,16 +1106,50 @@ export default function SignatureStudio() {
     downloadBlob(blob, fileName);
   };
 
-  const recordHistory = (fileName: string) => {
+  const recordHistory = async (fileName: string, resultBlob: Blob, resultName: string) => {
     const used = [...new Set(placements.map((p) => sigOf(p)?.label).filter(Boolean))].join(", ");
     const now = new Date().toISOString();
+    const id = uid();
+    let saved = true;
+    try {
+      await saveHistoryFile(id, resultBlob);
+    } catch {
+      saved = false;
+    }
+    const nextHistory = [{
+      id, fileName, signedAt: now, signatureLabel: used,
+      pages: doc?.pageCount ?? 1, placements: placements.length,
+      resultName, resultSize: resultBlob.size,
+    }, ...store.history].slice(0, 30);
+    const dropped = store.history.filter((h) => !nextHistory.some((n) => n.id === h.id)).map((h) => h.id);
+    if (dropped.length) void deleteHistoryFiles(dropped).catch(() => undefined);
     persist({
       signatures: store.signatures.map((s) => (placements.some((p) => p.signatureId === s.id) ? { ...s, lastUsedAt: now } : s)),
-      history: [{
-        id: uid(), fileName, signedAt: now, signatureLabel: used,
-        pages: doc?.pageCount ?? 1, placements: placements.length,
-      }, ...store.history].slice(0, 30),
+      history: nextHistory,
     });
+    if (!saved) {
+      setMessage("Dokumen selesai, tapi file hasilnya gagal disimpan ke riwayat di perangkat ini (penyimpanan browser penuh?). Simpan file unduhannya baik-baik.");
+    }
+  };
+
+  const downloadHistory = async (h: SignHistory, mode: "download" | "share") => {
+    setError("");
+    try {
+      const blob = await loadHistoryFile(h.id);
+      if (!blob) {
+        setError(`File hasil "${h.fileName}" tidak tersimpan di perangkat ini. Riwayat lama (sebelum perbaikan ini) hanya mencatat namanya, dan file hasil hanya ada di perangkat tempat menandatangani. Unggah dokumennya dan tandatangani sekali lagi — setelah itu hasilnya bisa diunduh dari riwayat kapan pun di perangkat ini.`);
+        return;
+      }
+      await deliverSigned(blob, h.resultName ?? h.fileName, mode);
+      setMessage(mode === "share" ? "File hasil siap dibagikan." : "File hasil dari riwayat sudah diunduh.");
+    } catch {
+      setError("File hasil gagal dibaca dari penyimpanan perangkat. Coba lagi, atau tandatangani ulang dokumennya.");
+    }
+  };
+
+  const clearHistory = () => {
+    persist({ ...store, history: [] });
+    void deleteHistoryFiles().catch(() => undefined);
   };
 
   const exportSigned = async (mode: "download" | "share" = "download") => {
@@ -1119,8 +1200,9 @@ export default function SignatureStudio() {
         if (docHash) pdf.setSubject(`SHA-256 dokumen asli: ${docHash}`);
         pdf.setModificationDate(new Date());
         const bytes = await pdf.save();
-        await deliverSigned(new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" }), `${baseName}-ditandatangani.pdf`, mode);
-        recordHistory(doc.name);
+        const resultBlob = new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" });
+        await deliverSigned(resultBlob, `${baseName}-ditandatangani.pdf`, mode);
+        await recordHistory(doc.name, resultBlob, `${baseName}-ditandatangani.pdf`);
       } else {
         const size = doc.pageSizes[0];
         const canvas = document.createElement("canvas");
@@ -1163,9 +1245,9 @@ export default function SignatureStudio() {
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
         if (!blob) throw new Error("Gambar hasil gagal dibuat.");
         await deliverSigned(blob, `${baseName}-ditandatangani.png`, mode);
-        recordHistory(doc.name);
+        await recordHistory(doc.name, blob, `${baseName}-ditandatangani.png`);
       }
-      setMessage(mode === "share" ? "Dokumen bertanda tangan siap dibagikan. Periksa hasilnya sebelum dikirim." : "Dokumen bertanda tangan sudah diunduh. Periksa hasilnya sebelum dikirim.");
+      setMessage(mode === "share" ? "Dokumen bertanda tangan siap dibagikan dan tersimpan di riwayat perangkat ini. Periksa hasilnya sebelum dikirim." : "Dokumen bertanda tangan sudah diunduh dan tersimpan di riwayat perangkat ini, jadi bisa diunduh lagi kapan pun. Periksa hasilnya sebelum dikirim.");
     } catch (err) {
       const text = err instanceof Error ? err.message : "Dokumen gagal ditandatangani.";
       setError(/encrypt|password/i.test(text) ? "PDF terkunci kata sandi, jadi belum bisa ditandatangani." : text);
@@ -1712,16 +1794,31 @@ export default function SignatureStudio() {
         <section aria-label="Riwayat tanda tangan" className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
           <div className="flex items-center justify-between gap-3">
             <h3 className="flex items-center gap-2 text-base font-bold"><History size={17} className="text-teal" /> Riwayat penandatanganan</h3>
-            <button type="button" onClick={() => persist({ ...store, history: [] })} className={ghostClass}>Bersihkan</button>
+            <button type="button" onClick={clearHistory} className={ghostClass}>Bersihkan</button>
           </div>
+          <p className="mt-1 text-xs leading-5 text-muted">
+            File hasil tersimpan di perangkat ini, jadi bisa diunduh atau dibagikan lagi tanpa tanda tangan ulang. Riwayat lama sebelum perbaikan ini hanya mencatat nama file.
+          </p>
           <ul className="mt-3 divide-y divide-slate-100">
             {store.history.map((h) => (
               <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-                <span className="min-w-0">
-                  <span className="block truncate font-bold text-ink">{h.fileName}</span>
-                  <span className="text-muted">{h.signatureLabel} · {h.placements} tempelan · {h.pages} halaman</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-bold text-ink">{h.resultName ?? h.fileName}</span>
+                  <span className="text-muted">
+                    {h.signatureLabel} · {h.placements} tempelan · {h.pages} halaman · {formatTanggal(h.signedAt)}
+                    {h.resultSize ? ` · ${Math.max(1, Math.round(h.resultSize / 1024))} KB` : ""}
+                  </span>
                 </span>
-                <span className="shrink-0 font-semibold text-muted">{formatTanggal(h.signedAt)}</span>
+                <span className="flex shrink-0 gap-1.5">
+                  <button type="button" onClick={() => void downloadHistory(h, "download")}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm">
+                    <Download size={13} /> Unduh
+                  </button>
+                  <button type="button" onClick={() => void downloadHistory(h, "share")} aria-label={`Bagikan ${h.resultName ?? h.fileName}`}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm">
+                    <Share2 size={13} /> Bagikan
+                  </button>
+                </span>
               </li>
             ))}
           </ul>
