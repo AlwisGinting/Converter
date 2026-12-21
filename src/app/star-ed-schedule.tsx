@@ -11,6 +11,7 @@ import {
   DAYS, classConflictIds, classTimeLabel, findClassConflicts,
   sortClassEntries, toMinutes, type ClassEntry,
 } from "@/lib/class-schedule";
+import { backupMediaQuietly } from "@/lib/drive-media-client";
 
 const inputClass = "w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-ink outline-none focus:border-teal";
 const labelClass = "mb-1 block text-xs font-semibold text-muted";
@@ -26,6 +27,7 @@ function todayKey(): string {
 }
 
 function downloadText(text: string, filename: string) {
+  backupMediaQuietly(new Blob([text], { type: "text/csv;charset=utf-8" }), filename, "Ekspor Data");
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();

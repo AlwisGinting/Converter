@@ -10,6 +10,8 @@ const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const PDF_MIME = "application/pdf";
 
+export const DRIVE_TARGET_EMAIL = "desiyenipardede@gmail.com";
+
 export interface DriveUploadResult {
   links: DriveOutputLinks;
 }
@@ -188,6 +190,107 @@ function captureUpload(
   );
 }
 
+const folderCache = new Map<string, string>();
+
+async function ensureDriveFolder(
+  drive: drive_v3.Drive,
+  name: string,
+  parentId?: string,
+): Promise<string> {
+  const cacheKey = `${parentId ?? "root"}:${name}`;
+  const cached = folderCache.get(cacheKey);
+  if (cached) return cached;
+  const escaped = name.replace(/'/g, "\\'");
+  const query = [
+    `name = '${escaped}'`,
+    "mimeType = 'application/vnd.google-apps.folder'",
+    "trashed = false",
+    parentId ? `'${parentId}' in parents` : "'root' in parents",
+  ].join(" and ");
+  const { data } = await drive.files.list({
+    q: query,
+    fields: "files(id,name)",
+    pageSize: 1,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  let id = data.files?.[0]?.id ?? undefined;
+  if (!id) {
+    const created = await drive.files.create({
+      requestBody: {
+        name,
+        mimeType: "application/vnd.google-apps.folder",
+        ...(parentId ? { parents: [parentId] } : {}),
+      },
+      fields: "id",
+      supportsAllDrives: true,
+    });
+    id = created.data.id ?? undefined;
+  }
+  if (!id) throw new Error(`Folder Google Drive "${name}" gagal dibuat.`);
+  folderCache.set(cacheKey, id);
+  return id;
+}
+
+/**
+ * Simpan media/file hasil StarEd Studio ke Drive akun tujuan
+ * (desiyenipardede@gmail.com), folder "StarEd Studio/<kategori>".
+ * Menolak menyimpan bila akun Drive yang terhubung bukan akun tujuan,
+ * supaya file tidak pernah masuk ke akun yang salah.
+ */
+export async function uploadMediaToDrive(
+  buffer: Buffer,
+  fileName: string,
+  mimeType: string,
+  category: string,
+): Promise<{ url: string; id: string }> {
+  if (getDriveAuthMode() === "not_configured") {
+    throw new Error(
+      `Google Drive ${DRIVE_TARGET_EMAIL} belum terhubung di server. Hubungkan OAuth Drive akun itu di Vercel (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN) lalu redeploy.`,
+    );
+  }
+  const connected = await getDriveAccountEmail();
+  if (connected !== DRIVE_TARGET_EMAIL) {
+    throw new Error(
+      connected
+        ? `Drive yang terhubung adalah ${connected}, bukan ${DRIVE_TARGET_EMAIL}, jadi file tidak disimpan ke akun yang salah. Ganti refresh token Drive di Vercel ke akun ${DRIVE_TARGET_EMAIL} lalu redeploy.`
+        : `Akun Google Drive yang terhubung tidak bisa diverifikasi sebagai ${DRIVE_TARGET_EMAIL}, jadi file belum disimpan. Periksa kredensial Drive di Vercel lalu redeploy.`,
+    );
+  }
+  const drive = getDriveClient();
+  const baseFolderId = process.env.GOOGLE_DRIVE_FOLDER_ID?.trim() || undefined;
+  const rootId = await ensureDriveFolder(drive, "StarEd Studio", baseFolderId);
+  const folderId = await ensureDriveFolder(drive, category, rootId);
+  const safeName = sanitizeDriveFileName(fileName);
+
+  // Hindari duplikat persis (nama + ukuran sama di folder yang sama).
+  const escaped = safeName.replace(/'/g, "\\'");
+  const { data: existing } = await drive.files.list({
+    q: `name = '${escaped}' and '${folderId}' in parents and trashed = false`,
+    fields: "files(id,name,size,webViewLink)",
+    pageSize: 5,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  const duplicate = existing.files?.find((f) => Number(f.size ?? -1) === buffer.length);
+  if (duplicate?.id) {
+    return { url: getWebViewLink(duplicate), id: duplicate.id };
+  }
+
+  try {
+    const file = await createDriveFile(
+      drive,
+      { name: safeName, mimeType, parents: [folderId] },
+      buffer,
+      mimeType,
+    );
+    if (!file.id) throw new Error("Google Drive tidak mengembalikan ID file.");
+    return { url: getWebViewLink(file), id: file.id };
+  } catch (error) {
+    throw new Error(getUserFriendlyDriveError(error));
+  }
+}
+
 export function getDriveClient(): drive_v3.Drive {
   const authMode = getDriveAuthMode();
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -245,7 +348,6 @@ export function getDriveClient(): drive_v3.Drive {
   return google.drive({ version: "v3", auth });
 }
 
-export const DRIVE_TARGET_EMAIL = "desiyenipardede@gmail.com";
 
 /** Email akun Google yang benar-benar terhubung ke Drive (null bila belum terhubung/gagal). */
 export async function getDriveAccountEmail(): Promise<string | null> {

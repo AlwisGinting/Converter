@@ -18,6 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadSynced, saveSynced } from "@/lib/sync-client";
 import { formatTanggal } from "@/lib/format-date";
+import { backupMediaQuietly, backupMediaToDrive } from "@/lib/drive-media-client";
 
 type SigKind = "tanda-tangan" | "paraf" | "cap";
 
@@ -44,6 +45,7 @@ interface SignHistory {
   placements: number;
   resultName?: string; // nama file hasil; isinya tersimpan di perangkat (IndexedDB)
   resultSize?: number;
+  driveUrl?: string; // tautan cadangan di Drive desiyenipardede@gmail.com
 }
 
 interface SigStore { signatures: SavedSignature[]; history: SignHistory[] }
@@ -361,6 +363,13 @@ export default function SignatureStudio() {
   const [docHash, setDocHash] = useState("");
   const [hasLayout, setHasLayout] = useState(false);
   const [historyFiles, setHistoryFiles] = useState<Record<string, { url: string; file: File }>>({});
+  const [driveStatus, setDriveStatus] = useState<{ email: string | null; targetConnected: boolean; targetEmail: string } | null>(null);
+  useEffect(() => {
+    void fetch("/api/drive-status", { cache: "no-store" })
+      .then((r) => r.json())
+      .then(setDriveStatus)
+      .catch(() => undefined);
+  }, []);
   const [toast, setToast] = useState("");
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -755,6 +764,11 @@ export default function SignatureStudio() {
       return;
     }
     persist({ ...store, signatures });
+    backupMediaQuietly(
+      new Blob([dataUrlToBytes(item.image).buffer as ArrayBuffer], { type: "image/png" }),
+      `${item.label.replace(/[^\w-]+/g, "-").toLowerCase() || "tanda-tangan"}.png`,
+      "Tanda Tangan",
+    );
     setSelectedSigId(item.id);
     setMessage(existing ? "Tanda tangan diperbarui dan tersinkron ke akunmu." : "Tanda tangan tersimpan. Sekarang tinggal dipakai untuk e-sign dokumen.");
     resetForm();
@@ -1161,10 +1175,12 @@ export default function SignatureStudio() {
     } catch {
       saved = false;
     }
+    const driveBackup = await backupMediaToDrive(resultBlob, resultName, "Hasil E-Sign");
     const nextHistory = [{
       id, fileName, signedAt: now, signatureLabel: used,
       pages: doc?.pageCount ?? 1, placements: placements.length,
       resultName, resultSize: resultBlob.size,
+      ...(driveBackup.saved && driveBackup.url ? { driveUrl: driveBackup.url } : {}),
     }, ...store.history].slice(0, 30);
     const dropped = store.history.filter((h) => !nextHistory.some((n) => n.id === h.id)).map((h) => h.id);
     if (dropped.length) void deleteHistoryFiles(dropped).catch(() => undefined);
@@ -1174,12 +1190,21 @@ export default function SignatureStudio() {
     });
     if (!saved) {
       setMessage("Dokumen selesai, tapi file hasilnya gagal disimpan ke riwayat di perangkat ini (penyimpanan browser penuh?). Simpan file unduhannya baik-baik.");
+    } else if (driveBackup.saved) {
+      showToast("Hasil tersimpan di riwayat dan dicadangkan ke Drive desiyenipardede@gmail.com.");
+    } else if (driveBackup.error) {
+      showToast(`Hasil tersimpan di riwayat perangkat ini. Cadangan Drive belum tersimpan: ${driveBackup.error}`);
     }
   };
 
   const downloadHistory = (h: SignHistory, mode: "download" | "share") => {
     setError("");
     const ready = historyFiles[h.id];
+    if (!ready && h.driveUrl) {
+      window.open(h.driveUrl, "_blank", "noopener,noreferrer");
+      showToast("File dibuka dari cadangan Drive desiyenipardede@gmail.com.");
+      return;
+    }
     if (!ready) {
       const text = `File hasil "${h.fileName}" tidak tersimpan di perangkat ini. Riwayat lama (sebelum perbaikan ini) hanya mencatat namanya, dan file hasil hanya ada di perangkat tempat menandatangani. Unggah dokumennya dan tandatangani sekali lagi — setelah itu hasilnya bisa diunduh dari riwayat kapan pun di perangkat ini.`;
       setError(text);
@@ -1846,8 +1871,18 @@ export default function SignatureStudio() {
             <button type="button" onClick={clearHistory} className={ghostClass}>Bersihkan</button>
           </div>
           <p className="mt-1 text-xs leading-5 text-muted">
-            File hasil tersimpan di perangkat ini, jadi bisa diunduh atau dibagikan lagi tanpa tanda tangan ulang. Riwayat lama sebelum perbaikan ini hanya mencatat nama file.
+            File hasil tersimpan di perangkat ini dan dicadangkan ke folder <strong>StarEd Studio/Hasil E-Sign</strong> di Google Drive <strong>desiyenipardede@gmail.com</strong>, jadi tidak hilang bila ganti perangkat. Riwayat lama sebelum perbaikan ini hanya mencatat nama file.
           </p>
+          {driveStatus && !driveStatus.targetConnected && (
+            <p className="mt-2 rounded-2xl bg-amber-50 px-3 py-2.5 text-xs font-semibold leading-5 text-amber-800">
+              Drive tujuan {driveStatus.targetEmail} belum terhubung di server{driveStatus.email ? ` (yang terhubung: ${driveStatus.email})` : ""}, jadi cadangan Drive belum berjalan — file hasil sementara hanya ada di perangkat ini. Hubungkan OAuth Drive akun {driveStatus.targetEmail} di Vercel lalu redeploy.
+            </p>
+          )}
+          {driveStatus?.targetConnected && (
+            <p className="mt-2 rounded-2xl bg-emerald-50 px-3 py-2.5 text-xs font-semibold leading-5 text-emerald-700">
+              Drive terhubung sebagai {driveStatus.email} — semua file hasil otomatis dicadangkan ke sana.
+            </p>
+          )}
           <ul className="mt-3 divide-y divide-slate-100">
             {store.history.map((h) => (
               <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
@@ -1856,10 +1891,16 @@ export default function SignatureStudio() {
                   <span className="text-muted">
                     {h.signatureLabel} · {h.placements} tempelan · {h.pages} halaman · {formatTanggal(h.signedAt)}
                     {h.resultSize ? ` · ${Math.max(1, Math.round(h.resultSize / 1024))} KB` : ""}
-                    {h.resultName ? (historyFiles[h.id] ? " · file siap diunduh" : " · file tidak ada di perangkat ini") : " · riwayat lama, file tidak tersimpan"}
+                    {h.resultName ? (historyFiles[h.id] ? " · file siap diunduh" : h.driveUrl ? " · ada di Drive" : " · file tidak ada di perangkat ini") : " · riwayat lama, file tidak tersimpan"}
                   </span>
                 </span>
                 <span className="flex shrink-0 gap-1.5">
+                  {h.driveUrl && (
+                    <a href={h.driveUrl} target="_blank" rel="noreferrer"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-700 shadow-sm">
+                      Drive
+                    </a>
+                  )}
                   <button type="button" onClick={() => downloadHistory(h, "download")}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm">
                     <Download size={13} /> Unduh

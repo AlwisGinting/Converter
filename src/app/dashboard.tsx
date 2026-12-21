@@ -80,6 +80,7 @@ import type { ExamTemplateConfig } from "@/lib/template-config";
 import { canAccessMenu, ROLE_LABELS, type UserRole } from "@/lib/auth";
 import { THEME_PRESETS, DEFAULT_THEME, applyTheme, readLocalTheme, type ThemeChoice } from "@/app/theme";
 import { loadSynced, saveSynced, saveSyncedNow } from "@/lib/sync-client";
+import { backupMediaQuietly } from "@/lib/drive-media-client";
 import {
   DEFAULT_PROFILE,
   MAX_LOGO_DATA_URL_LENGTH,
@@ -291,6 +292,7 @@ export default function Dashboard({
     try {
       const logo = await processLogoFile(file);
       persistProfile({ ...profile, logo }, true);
+      backupMediaQuietly(file, file.name || "logo.png", "Logo");
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Logo gagal diproses.");
     } finally {

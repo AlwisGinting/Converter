@@ -12,6 +12,7 @@ import { JadwalKelas, Presensi } from "./star-ed-schedule";
 import { MateriTugas, PembayaranSpp, PendaftaranSiswa, TryOutHasil } from "./star-ed-more";
 import { classTimeLabel, dayNameOf, sortClassEntries, type ClassEntry } from "@/lib/class-schedule";
 import { loadSynced, saveSynced, saveSyncedNow } from "@/lib/sync-client";
+import { backupMediaQuietly } from "@/lib/drive-media-client";
 import { canAccessMenu, type UserRole } from "@/lib/auth";
 import {
   addMinutes, conflictEntryIds, dateLabel, findConflicts, groupByDay,
@@ -76,6 +77,7 @@ export function useQuestionBank() {
 
 function downloadBase64(base64: string, filename: string, mime: string) {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  backupMediaQuietly(new Blob([bytes], { type: mime }), filename, "Laporan");
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   const a = document.createElement("a");
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
@@ -902,6 +904,7 @@ function Koreksi() {
       const s = score(r.jawaban);
       return `"${r.nama.replace(/"/g, '""')}",${s.benar},${keyClean.length},${s.nilai}`;
     })];
+    backupMediaQuietly(new Blob([lines.join("\n")], { type: "text/csv" }), "rekap-nilai.csv", "Ekspor Data");
     const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url; a.download = "rekap-nilai.csv"; document.body.appendChild(a); a.click(); a.remove();
@@ -1281,6 +1284,7 @@ function JadwalWawancara() {
     void saveBoard(active.entries.map((x) => (x.id === e.id ? { ...x, ...patch } : x)));
   };
   const downloadBlob = (text: string, filename: string, type: string) => {
+    backupMediaQuietly(new Blob([text], { type }), filename, "Ekspor Data");
     const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement("a");
     a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();

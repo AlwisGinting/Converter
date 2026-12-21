@@ -12,6 +12,7 @@ import {
   type TemplateFontFamily,
   type TemplateNumbering,
 } from "@/lib/template-config";
+import { backupMediaQuietly } from "@/lib/drive-media-client";
 
 export const TEMPLATES_STORAGE_KEY = "converter-exam-templates-v1";
 export const ACTIVE_TEMPLATE_KEY = "converter-active-template-id";
@@ -184,6 +185,7 @@ export default function TemplateEditor({
 
   const exportTemplate = () => {
     const blob = new Blob([JSON.stringify(template, null, 2)], { type: "application/json" });
+    backupMediaQuietly(blob, `${template.name.replace(/[^\w-]+/g, "-").toLowerCase() || "template"}.json`, "Template");
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;

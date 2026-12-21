@@ -2,6 +2,7 @@
 
 import { Download, Mail, Megaphone, MessageCircle, Pencil, Plus, Search, Trash2, Upload, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { backupMediaQuietly } from "@/lib/drive-media-client";
 
 export interface Student {
   id: string;
@@ -79,6 +80,7 @@ function parseCsv(text: string): Array<Record<string, string>> {
 }
 
 function downloadText(text: string, filename: string, mime = "text/csv;charset=utf-8") {
+  backupMediaQuietly(new Blob([text], { type: mime }), filename, "Ekspor Data");
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
   const a = document.createElement("a");
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();

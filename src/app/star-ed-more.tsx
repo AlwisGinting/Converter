@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Student } from "./star-ed";
 import type { BankQuestion } from "./modules";
 import type { MaterialEntry } from "@/lib/materials";
+import { backupMediaQuietly } from "@/lib/drive-media-client";
 
 const inputClass = "w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-ink outline-none focus:border-teal";
 const labelClass = "mb-1 block text-xs font-semibold text-muted";
@@ -21,6 +22,7 @@ function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toS
 const rupiah = (n: number) => `Rp${Math.round(n).toLocaleString("id-ID")}`;
 const csvEsc = (v: string | number) => `"${String(v).replaceAll('"', '""')}"`;
 function downloadCsv(lines: string[], filename: string) {
+  backupMediaQuietly(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }), filename, "Ekspor Data");
   const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
